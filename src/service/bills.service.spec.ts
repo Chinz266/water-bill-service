@@ -44,6 +44,7 @@ describe('BillsService — ด่านตรวจก่อนออกบิ�
   let waterRateRepository: { findOne: jest.Mock };
   let billRepository: {
     findOne: jest.Mock;
+    create: jest.Mock;
     createQueryBuilder: jest.Mock;
     manager: { transaction: jest.Mock };
   };
@@ -92,6 +93,7 @@ describe('BillsService — ด่านตรวจก่อนออกบิ�
 
     billRepository = {
       findOne: jest.fn(),
+      create: jest.fn((value: unknown) => value),
       createQueryBuilder: jest.fn(() => queryBuilder),
       manager: {
         // รันคอลแบ็กจริงด้วย manager ปลอม จะได้เห็นค่าที่คำนวณได้จริง ๆ ในบิลที่คืนออกมา
@@ -183,6 +185,147 @@ describe('BillsService — ด่านตรวจก่อนออกบิ�
     const calls = readingFlagsService.record.mock.calls as unknown[][];
     return (calls[0]?.[2] ?? []) as { flag_type: string }[];
   };
+
+  describe('replacement failure safety', () => {
+    const oldBill = () => ({
+      id: 7,
+      meter_readings_id: 10,
+      billing_month: CURRENT_MONTH,
+      billing_year: CURRENT_YEAR,
+      payment_status: 'Pending',
+      total_amount: 300,
+    });
+    const legacyDto = (readingId = 20) => ({
+      meter_readings_id: readingId,
+      water_rates_id: 1,
+      previous_unit: 0,
+      current_unit: 1220,
+      billing_month: CURRENT_MONTH,
+      billing_year: CURRENT_YEAR,
+      replace: true,
+    });
+
+    beforeEach(() => {
+      givenBaseline(1200);
+      const builder = billRepository.createQueryBuilder() as {
+        getOne: jest.Mock;
+        getMany: jest.Mock;
+      };
+      builder.getOne.mockResolvedValue(oldBill());
+      builder.getMany.mockResolvedValue([oldBill()]);
+      billRepository.findOne.mockResolvedValue(oldBill());
+      meterReadingRepository.findOne.mockResolvedValue({
+        id: 20,
+        members_id: 1,
+        meter_unit: 1220,
+        reading_date: TODAY,
+      });
+      txManager.findOne.mockImplementation((entity: unknown) =>
+        Promise.resolve(
+          entity === BillEntity
+            ? oldBill()
+            : entity === MeterReadingEntity
+              ? { id: 10, members_id: 1, evidence_photo: '/uploads/old.jpg' }
+              : null,
+        ),
+      );
+    });
+
+    it('keeps the old bill and photo when the replacement fails validation', async () => {
+      await expect(
+        service.create({ ...legacyDto(), current_unit: 1100 }),
+      ).rejects.toThrow(BadRequestException);
+      expect(txManager.delete).not.toHaveBeenCalled();
+      expect(photoService.remove).not.toHaveBeenCalled();
+    });
+
+    it('does not delete evidence before a failed replacement transaction commits', async () => {
+      txManager.save.mockImplementation((value: Record<string, unknown>) => {
+        if ('usage_unit' in value) throw new Error('database unavailable');
+        return Promise.resolve({ id: 99, ...value });
+      });
+      await expect(service.create(legacyDto())).rejects.toThrow(
+        'database unavailable',
+      );
+      expect(billRepository.manager.transaction).toHaveBeenCalledTimes(1);
+      expect(photoService.remove).not.toHaveBeenCalled();
+    });
+
+    it('retains the reading and photo when the replacement references the same reading', async () => {
+      await service.create(legacyDto(10));
+      expect(txManager.delete).toHaveBeenCalledWith(BillEntity, 7);
+      expect(txManager.delete).not.toHaveBeenCalledWith(MeterReadingEntity, 10);
+      expect(photoService.remove).not.toHaveBeenCalledWith('/uploads/old.jpg');
+    });
+
+    it('retains old evidence still referenced by another bill', async () => {
+      txManager.count.mockResolvedValue(1);
+      await service.create(legacyDto());
+      expect(txManager.delete).not.toHaveBeenCalledWith(MeterReadingEntity, 10);
+      expect(photoService.remove).not.toHaveBeenCalled();
+    });
+
+    it('does not use the replaced reading as the first bill baseline', async () => {
+      meterReadingRepository.find.mockResolvedValue([
+        { id: 10, meter_unit: 1200 },
+        { id: 20, meter_unit: 1220 },
+      ]);
+      const saved = await service.create({
+        ...legacyDto(),
+        confirm_high_usage: true,
+      });
+      expect(saved.previous_unit).toBe(0);
+      expect(saved.usage_unit).toBe(1220);
+    });
+
+    it('refuses replacement if payment completed after initial validation', async () => {
+      txManager.findOne.mockResolvedValue({
+        ...oldBill(),
+        payment_status: 'Paid',
+      });
+      await expect(service.create(legacyDto())).rejects.toThrow(
+        ConflictException,
+      );
+      expect(txManager.delete).not.toHaveBeenCalled();
+      expect(photoService.remove).not.toHaveBeenCalled();
+    });
+
+    it('removes orphaned evidence only after the new bill has been saved', async () => {
+      photoService.remove.mockImplementation(() => {
+        expect(
+          txManager.save.mock.calls.some(([value]) => 'usage_unit' in value),
+        ).toBe(true);
+        return Promise.resolve();
+      });
+      const saved = await service.create(legacyDto());
+      expect(saved.usage_unit).toBe(20);
+      expect(photoService.remove).toHaveBeenCalledWith('/uploads/old.jpg');
+      expect(billRepository.manager.transaction).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('returns the committed bill when concurrent retries collide on client_uuid', async () => {
+    givenBaseline(1200);
+    meterReadingRepository.findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ id: 88 });
+    billRepository.findOne.mockResolvedValue({ id: 77, meter_readings_id: 88 });
+    billRepository.manager.transaction.mockRejectedValue({
+      code: 'ER_DUP_ENTRY',
+    });
+    await expect(
+      service.createFromScan(dto({ client_uuid: 'same-request' })),
+    ).resolves.toEqual({ id: 77, meter_readings_id: 88 });
+  });
+
+  it('does not hide an unrelated duplicate-key failure without a committed retry', async () => {
+    givenBaseline(1200);
+    const error = { code: 'ER_DUP_ENTRY' };
+    billRepository.manager.transaction.mockRejectedValue(error);
+    await expect(
+      service.createFromScan(dto({ client_uuid: 'uncommitted-request' })),
+    ).rejects.toBe(error);
+  });
 
   describe('เดือน/ปีของบิล', () => {
     it.each(['13', '0', 'ส.ค.', ''])(

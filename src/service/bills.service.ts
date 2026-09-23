@@ -2232,6 +2232,12 @@ export class BillsService {
     } catch (error) {
       // บิลไม่ได้ออก รูปที่เพิ่งเขียนจึงไม่มีเจ้าของ เก็บกวาดก่อนโยน error ต่อ
       await this.meterPhotoService.remove(photoPath);
+      // Another request can commit after the initial UUID lookup. The unique
+      // constraint rolls this transaction back; return the winning bill.
+      if ((error as { code?: string })?.code === 'ER_DUP_ENTRY') {
+        const committed = await this.findBillByClientUuid(dto.client_uuid);
+        if (committed) return committed;
+      }
       throw error;
     }
 
@@ -2656,10 +2662,6 @@ export class BillsService {
           `บ้านหลังนี้ออกบิลเดือน ${billing_month}/${billing_year} ไปแล้ว (${Number(existing.total_amount).toLocaleString('th-TH')} บาท) ถ้าต้องการจดใหม่ให้กดจดทับของเดิมครับ`,
         );
       }
-
-      // สั่งทับ = ลบใบเดิมทิ้งก่อน (remove() ลบการจดมิเตอร์ที่ผูกอยู่ให้ด้วย
-      // ถ้าปล่อยไว้ บิลเดือนถัดไปจะเอาเลขของใบที่ถูกลบมาเป็นตัวตั้ง)
-      await this.remove(existing.id);
     }
 
     // 2.6 หาเลขตั้งต้นเอง ไม่เชื่อ previous_unit ที่หน้าเว็บส่งมา
@@ -2683,12 +2685,20 @@ export class BillsService {
       );
     }
 
-    const { previous_unit, bill: previousBill } = await this.getPreviousUnit(
-      reading.members_id,
-      billing_month,
-      billing_year,
-      createBillDto.meter_readings_id,
-    );
+    // The old reading still exists until commit. Exclude it from the baseline
+    // just as if replacement had already completed, without deleting evidence.
+    const readings = await this.meterReadingRepository.find({
+      where: { members_id: reading.members_id },
+      order: { reading_date: 'ASC', id: 'ASC' },
+    });
+    const { previous_unit, bill: previousBill } = this.resolvePreviousUnit({
+      bills: otherBills,
+      readings: readings.filter(
+        (item) => item.id !== existing?.meter_readings_id,
+      ),
+      targetKey,
+      excludeReadingId: createBillDto.meter_readings_id,
+    });
 
     if (createBillDto.current_unit < previous_unit) {
       throw new BadRequestException(
@@ -2752,11 +2762,53 @@ export class BillsService {
     // 5. บันทึกบิลและการผูกยอดค้างในทรานแซกชันเดียว
     //    ถ้าบิลบันทึกสำเร็จแต่การผูกล้ม จะเหลือบิลที่เก็บยอดค้างไปแล้วโดยไม่มีใครรู้ว่า
     //    ทบมาจากใบไหน แล้วตอนรับเงินก็จะปิดใบเก่าไม่ได้ — ยอดเดิมถูกทบซ้ำในเดือนถัดไป
-    return await this.billRepository.manager.transaction(async (manager) => {
-      const saved = await manager.save(newBill);
-      await this.linkArrears(manager, saved.id, arrears.covered);
-      return saved;
-    });
+    const result = await this.billRepository.manager.transaction(
+      async (manager) => {
+        if (existing) {
+          const current = await manager.findOne(BillEntity, {
+            where: { id: existing.id },
+            lock: { mode: 'pessimistic_write' },
+          });
+          if (!current || current.payment_status === 'Paid') {
+            throw new ConflictException(
+              'บิลเดิมถูกเปลี่ยนแปลงแล้ว กรุณาโหลดข้อมูลใหม่ครับ',
+            );
+          }
+          await this.logBillDeletion(
+            manager,
+            current,
+            'replace — จดทับด้วยใบใหม่ของบ้านเดียวกัน',
+            createBillDto.create_by ?? null,
+          );
+          await manager.delete(BillEntity, current.id);
+        }
+        const saved = await manager.save(newBill);
+        await this.linkArrears(manager, saved.id, arrears.covered);
+        let orphanedPhoto: string | null = null;
+        if (
+          existing &&
+          existing.meter_readings_id !== createBillDto.meter_readings_id
+        ) {
+          const stillUsed = await manager.count(BillEntity, {
+            where: { meter_readings_id: existing.meter_readings_id },
+          });
+          if (stillUsed === 0) {
+            const oldReading = await manager.findOne(MeterReadingEntity, {
+              where: { id: existing.meter_readings_id },
+            });
+            orphanedPhoto = oldReading?.evidence_photo ?? null;
+            await manager.delete(
+              MeterReadingEntity,
+              existing.meter_readings_id,
+            );
+          }
+        }
+        return { saved, orphanedPhoto };
+      },
+    );
+    if (result.orphanedPhoto)
+      await this.meterPhotoService.remove(result.orphanedPhoto);
+    return result.saved;
   }
 
   // 🌟 ตาราง bills เก็บแค่ meter_readings_id หน้าเว็บเลยไม่รู้ว่าบิลนี้เป็นของบ้านหลังไหน
