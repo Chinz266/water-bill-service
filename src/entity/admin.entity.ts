@@ -5,6 +5,9 @@ export class AdminEntity {
   @PrimaryGeneratedColumn()
   id!: number;
 
+  @Column({ type: 'int', nullable: true })
+  villages_id!: number | null;
+
   @Column({ type: 'varchar', length: 45, nullable: true })
   fname!: string;
 
@@ -24,8 +27,8 @@ export class AdminEntity {
 
   // 🌟 สิทธิ์ของผู้ดูแล — ตอบว่า "แก้ของเก่าได้แค่ไหน"
   //    (owner แก้บิลย้อนหลังได้ / staff แก้ได้จำกัด)
-  //    ค่าเริ่มต้นเป็น staff เสมอ เพราะ POST /auth/register เป็น endpoint สาธารณะ —
-  //    บัญชีที่เปิดเองต้องไม่ได้สิทธิ์แก้ยอดเงินย้อนหลังติดมาด้วย
+  //    ค่าเริ่มต้นใน DB เป็น staff; สมัครสาธารณะได้ owner เฉพาะหมู่บ้านที่สร้างใหม่
+  //    VillageScopeInterceptor ตรวจเจ้าของหมู่บ้านก่อนเข้าถึงข้อมูลทุกครั้ง
   //
   //    ⚠️ ไม่มีคอลัมน์ role แล้ว — ทุกแถวในตารางนี้คือผู้ดูแล บัญชีลูกบ้านย้ายไป
   //       ตาราง accounts (ดู AccountEntity + db/migrate-accounts-table.sql)

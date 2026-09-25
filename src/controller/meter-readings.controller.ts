@@ -49,8 +49,8 @@ export class MeterReadingsController {
 
   @Get()
   @ApiOperation({ summary: 'ดูประวัติการจดมิเตอร์ทั้งหมด' })
-  async findAll() {
-    return await this.meterReadingsService.findAll();
+  async findAll(@CurrentUser() user: JwtPayload) {
+    return await this.meterReadingsService.findAll(user.villages_id!);
   }
 
   @Get('member/:memberId')

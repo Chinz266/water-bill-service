@@ -5,6 +5,9 @@ export class WaterRateEntity {
   @PrimaryGeneratedColumn()
   id!: number;
 
+  @Column({ type: 'int', nullable: true })
+  villages_id!: number | null;
+
   @Column('decimal', { precision: 10, scale: 2 })
   price_per_unit!: number;
 

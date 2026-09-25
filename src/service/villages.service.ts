@@ -23,8 +23,9 @@ export class VillagesService {
   }
 
   // 2. ดึงข้อมูลหมู่บ้านทั้งหมด
-  async findAll() {
+  async findAll(villagesId: number) {
     return await this.villageRepository.find({
+      where: { id: villagesId },
       order: { id: 'ASC' }, // เรียงตาม ID
     });
   }

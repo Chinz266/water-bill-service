@@ -6,7 +6,15 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, EntityManager, In, IsNull, Not, Repository } from 'typeorm';
+import {
+  Between,
+  EntityManager,
+  In,
+  IsNull,
+  Not,
+  Raw,
+  Repository,
+} from 'typeorm';
 import { BillEntity, PAYMENT_STATUSES } from 'src/entity/bill.entity';
 import { WaterRateEntity } from '../entity/water-rate.entity'; // ปรับ Path ให้ตรงกับโฟลเดอร์ของคุณ
 import { MeterReadingEntity } from '../entity/meter-reading.entity';
@@ -1232,10 +1240,10 @@ export class BillsService {
   private async clusterMemberIds(membersId: number): Promise<Set<number>> {
     const member = await this.memberRepository.findOneBy({ id: membersId });
     const cluster = member?.cluster_group_id ?? null;
-    if (!cluster) return new Set<number>();
+    if (!member || !cluster) return new Set<number>();
 
     const mates = await this.memberRepository.find({
-      where: { cluster_group_id: cluster },
+      where: { cluster_group_id: cluster, villages_id: member.villages_id },
     });
     return new Set(mates.map((m) => m.id));
   }
@@ -1279,7 +1287,10 @@ export class BillsService {
     if (!member?.cluster_group_id) return;
 
     const mates = await this.memberRepository.find({
-      where: { cluster_group_id: member.cluster_group_id },
+      where: {
+        cluster_group_id: member.cluster_group_id,
+        villages_id: member.villages_id,
+      },
       order: { sequence_index: 'ASC', id: 'ASC' },
     });
 
@@ -1344,7 +1355,14 @@ export class BillsService {
 
     if (captured_at) {
       const sameShot = await this.meterReadingRepository.findOne({
-        where: { captured_at },
+        where: {
+          captured_at,
+          members_id: Raw(
+            (alias) =>
+              `${alias} IN (SELECT scoped.id FROM members scoped JOIN members source ON source.villages_id = scoped.villages_id WHERE source.id = :sourceMember)`,
+            { sourceMember: params.membersId },
+          ),
+        },
       });
       if (sameShot && sameShot.id !== params.excludeReadingId) {
         throw new ConflictException(
@@ -1373,7 +1391,14 @@ export class BillsService {
       const to = new Date(captured_at.getTime() + BillsService.BURST_WINDOW_MS);
 
       const nearby = await this.meterReadingRepository.find({
-        where: { captured_at: Between(from, to) },
+        where: {
+          captured_at: Between(from, to),
+          members_id: Raw(
+            (alias) =>
+              `${alias} IN (SELECT scoped.id FROM members scoped JOIN members source ON source.villages_id = scoped.villages_id WHERE source.id = :sourceMember)`,
+            { sourceMember: params.membersId },
+          ),
+        },
       });
 
       // มิเตอร์ที่ติดกันบนกำแพงเดียวกัน: เดินไปอีกตัวแล้วถ่ายจริง ๆ ก็ยังขยับ 30 ซม.
@@ -1946,11 +1971,12 @@ export class BillsService {
    */
   private async findBillByClientUuid(
     clientUuid?: string | null,
+    membersId?: number,
   ): Promise<BillEntity | null> {
     if (!clientUuid) return null;
 
     const reading = await this.meterReadingRepository.findOne({
-      where: { client_uuid: clientUuid },
+      where: { client_uuid: clientUuid, members_id: membersId },
     });
     if (!reading) return null;
 
@@ -2033,7 +2059,10 @@ export class BillsService {
     //
     // ตรวจตรงนี้เป็นแค่ทางลัดให้ตอบเร็ว — ตัวที่กันจริงคือ UNIQUE KEY ของ
     // client_uuid ในฐานข้อมูล เพราะสองคำขอที่มาพร้อมกันจะ SELECT ไม่เจอทั้งคู่
-    const synced = await this.findBillByClientUuid(dto.client_uuid);
+    const synced = await this.findBillByClientUuid(
+      dto.client_uuid,
+      dto.members_id,
+    );
     if (synced) return synced;
 
     const prep = await this.prepareBill({
@@ -2235,7 +2264,10 @@ export class BillsService {
       // Another request can commit after the initial UUID lookup. The unique
       // constraint rolls this transaction back; return the winning bill.
       if ((error as { code?: string })?.code === 'ER_DUP_ENTRY') {
-        const committed = await this.findBillByClientUuid(dto.client_uuid);
+        const committed = await this.findBillByClientUuid(
+          dto.client_uuid,
+          dto.members_id,
+        );
         if (committed) return committed;
       }
       throw error;
@@ -2927,7 +2959,11 @@ export class BillsService {
    * ไม่แตะบิลที่ due_date เป็น NULL — บิลเก่าก่อน migration ไม่มีกำหนดชำระที่เชื่อได้
    * และไม่แตะ 'Paid' เด็ดขาด จ่ายแล้วต่อให้จ่ายช้าก็คือจ่ายแล้ว
    */
-  async markOverdue(): Promise<number> {
+  async markOverdue(
+    villagesId?: number,
+    memberIds?: number[],
+  ): Promise<number> {
+    if (memberIds && !memberIds.length) return 0;
     const result = await this.billRepository
       .createQueryBuilder()
       .update(BillEntity)
@@ -2935,16 +2971,29 @@ export class BillsService {
       .where('payment_status = :pending', { pending: 'Pending' })
       .andWhere('due_date IS NOT NULL')
       .andWhere('due_date < CURDATE()')
+      .andWhere(
+        villagesId
+          ? 'meter_readings_id IN (SELECT r.id FROM meter_readings r JOIN members m ON m.id = r.members_id WHERE m.villages_id = :villagesId)'
+          : '1=1',
+        { villagesId },
+      )
+      .andWhere(
+        memberIds
+          ? 'meter_readings_id IN (SELECT r.id FROM meter_readings r WHERE r.members_id IN (:...memberIds))'
+          : '1=1',
+        { memberIds },
+      )
       .execute();
 
     return result.affected ?? 0;
   }
 
   // ดูบิลทั้งหมด (พร้อมข้อมูลลูกบ้านเจ้าของบิล)
-  async findAll() {
-    await this.markOverdue();
+  async findAll(villagesId: number) {
+    await this.markOverdue(villagesId);
 
     const { entities, raw } = await this.billDetailQuery()
+      .where('member.villages_id = :villagesId', { villagesId })
       .orderBy('bill.create_date', 'DESC')
       .getRawAndEntities<BillDetailRow>();
 
@@ -2956,7 +3005,7 @@ export class BillsService {
   async findAllForMembers(memberIds: number[]) {
     if (memberIds.length === 0) return [];
 
-    await this.markOverdue();
+    await this.markOverdue(undefined, memberIds);
 
     const { entities, raw } = await this.billDetailQuery()
       .where('member.id IN (:...memberIds)', { memberIds })
@@ -2974,7 +3023,7 @@ export class BillsService {
    * คนเก็บเงินต้องทำทุกครั้งก่อนออกไปทวง
    */
   async outstandingByMember(villagesId?: number) {
-    await this.markOverdue();
+    await this.markOverdue(villagesId);
 
     const rows = await this.billRepository
       .createQueryBuilder('bill')
@@ -3095,8 +3144,6 @@ export class BillsService {
 
   // ดูบิลตาม ID (พร้อมข้อมูลลูกบ้านเจ้าของบิล)
   async findOne(id: number) {
-    await this.markOverdue();
-
     const { entities, raw } = await this.billDetailQuery()
       .where('bill.id = :id', { id })
       .getRawAndEntities<BillDetailRow>();

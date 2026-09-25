@@ -1,7 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
-import { join } from 'node:path';
 
 /** Shared by the real server and integration tests. */
 export function configureApp(app: NestExpressApplication): void {
@@ -49,10 +48,7 @@ export function configureApp(app: NestExpressApplication): void {
   // The scan payload may contain a 3 MB data URL. Keep a finite JSON limit.
   app.useBodyParser('json', { limit: '4mb' });
   app.useBodyParser('urlencoded', { limit: '4mb', extended: false });
-  app.useStaticAssets(join(process.cwd(), 'uploads'), {
-    prefix: '/uploads/',
-    index: false,
-  });
+  // Meter evidence is served by MeterPhotosController after ownership checks.
   if (
     process.env.SWAGGER_ENABLED === 'true' ||
     (!production && process.env.SWAGGER_ENABLED !== 'false')

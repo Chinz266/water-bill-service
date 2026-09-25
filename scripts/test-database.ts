@@ -1,3 +1,4 @@
+import { verifyVillageIsolation } from './test-village-isolation';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-floating-promises, @typescript-eslint/no-unnecessary-type-assertion */
 /** Real MySQL integration tests, always against a newly restored copy. */
 import { strict as assert } from 'node:assert';
@@ -111,9 +112,13 @@ async function main() {
       'INSERT INTO villages (provinces_id,districts_id,subdistricts_id,village_name,village_no,create_date,create_by) VALUES (?,?,?,?,?,CURDATE(),?)',
       [...ids, 'Integration test only', 'TEST', admin],
     );
+    await database.execute('UPDATE admin SET villages_id = ? WHERE id = ?', [
+      village,
+      admin,
+    ]);
     const rate = await insert(
-      'INSERT INTO water_rates (price_per_unit,status,create_date,create_by) VALUES (?, ?, CURDATE(), ?)',
-      [10, 'Active', admin],
+      'INSERT INTO water_rates (price_per_unit,status,create_date,create_by,villages_id) VALUES (?, ?, CURDATE(), ?, ?)',
+      [10, 'Active', admin, village],
     );
     // Random test-only phones; avoid sharing links with any restored resident.
     const phone = '09' + String(Date.now()).slice(-8);
@@ -180,17 +185,26 @@ async function main() {
         lname: 'Staff',
         email: `staff-${randomUUID()}@example.invalid`,
         password,
-        admin_role: 'owner',
+        admin_role: 'staff',
+        villages_id: village,
+        village_name: 'Second village',
+        village_no: 'TEST',
+        provinces_id: ids[0],
+        districts_id: ids[1],
+        subdistricts_id: ids[2],
       },
       token,
     );
     assert.equal(registered.status, 201);
     assert.equal(
       registered.data.user.admin_role,
-      'staff',
-      'Extra fields must not elevate role',
+      'owner',
+      'New account must own its newly created village',
     );
-    checks.push('Registration cannot elevate role through extra JSON fields');
+    assert.notEqual(registered.data.user.villages_id, village);
+    checks.push(
+      'Public signup atomically creates a separate village; ignores forged ownership',
+    );
     assert.equal(
       (await request('POST', '/auth/login', { email: {}, password: [] }))
         .status,
@@ -294,7 +308,11 @@ async function main() {
       { current_unit: 11, reason: 'Integration permission test' },
       registered.data.access_token,
     );
-    assert.equal(staffEdit.status, 409, 'Paid bill editing must be rejected');
+    assert.equal(
+      staffEdit.status,
+      404,
+      'Another village cannot edit the paid bill',
+    );
     await database.execute(
       "UPDATE bills SET payment_status = 'Overdue' WHERE id = ?",
       [otherBill.data.id],
@@ -311,10 +329,12 @@ async function main() {
     );
     assert.equal(
       overdueEdit.status,
-      403,
-      'Staff must not edit a historical overdue bill',
+      404,
+      'Another village cannot edit a historical overdue bill',
     );
-    checks.push('Staff cannot edit historical overdue bills');
+    checks.push(
+      'Village ownership is checked before historical/paid bill rules',
+    );
     assert.equal(
       (
         await request(
@@ -327,6 +347,26 @@ async function main() {
       409,
     );
     checks.push('Payment is persisted and a paid bill cannot be overwritten');
+    checks.push(
+      ...(await verifyVillageIsolation({
+        request,
+        database,
+        app,
+        base,
+        registered,
+        token,
+        memberToken,
+        admin,
+        village,
+        member,
+        bill,
+        payload,
+        password,
+        ids,
+        month,
+        year,
+      })),
+    );
     const health = await request('GET', '/health/ready');
     assert.equal(health.data.database, true);
     checks.push(

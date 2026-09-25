@@ -200,7 +200,17 @@ export class UnassignedReadingsService {
     // ใบที่เอามาเทียบต้องรวม "ที่จับคู่ไปแล้ว" ด้วย — นั่นแหละคือใบที่รู้บ้านแล้ว
     // ส่วนใบที่ถูกตีทิ้งคือใบที่คนตัดสินแล้วว่าใช้ไม่ได้ เอามาเชื่อมต่อไม่ได้
     const pool = await this.unassignedRepository.find({
-      where: { create_date: MoreThanOrEqual(since), status: Not('Discarded') },
+      where: {
+        create_date: MoreThanOrEqual(since),
+        status: Not('Discarded'),
+        villages_id: In([
+          ...new Set(
+            rows
+              .map((row) => row.villages_id)
+              .filter((id): id is number => id != null),
+          ),
+        ]),
+      },
     });
 
     const memberIds = [
@@ -263,7 +273,8 @@ export class UnassignedReadingsService {
     let tied = false;
 
     for (const other of pool) {
-      if (other.id === row.id) continue;
+      if (other.id === row.id || other.villages_id !== row.villages_id)
+        continue;
       if (other.meter_unit === null) continue;
       if (other.latitude === null || other.longitude === null) continue;
 

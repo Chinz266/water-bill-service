@@ -1,3 +1,5 @@
+import { CurrentUser } from '../auth/current-user.decorator';
+import type { JwtPayload } from '../auth/auth.constants';
 import { Body, Controller, Post } from '@nestjs/common';
 import { AdminService } from 'src/service/admin.service';
 import { AdminCreateDto } from 'src/dto/admin-create.dto';
@@ -14,8 +16,8 @@ export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
   @Post('/all')
-  findAll() {
-    return this.adminService.findAll();
+  findAll(@CurrentUser() user: JwtPayload) {
+    return this.adminService.findAll(user.sub);
   }
 
   @Post('/find-one')

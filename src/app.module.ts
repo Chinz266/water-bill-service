@@ -1,10 +1,12 @@
+import { MeterPhotosController } from './controller/meter-photos.controller';
 import { HealthController } from './controller/health.controller';
 import { LoginRateLimitGuard } from './security/login-rate-limit.guard';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { HttpModule } from '@nestjs/axios';
 import { JwtModule, JwtModuleOptions } from '@nestjs/jwt';
-import { APP_GUARD } from '@nestjs/core';
+import { VillageScopeInterceptor } from './auth/village-scope.interceptor';
+import { APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { RolesGuard } from './auth/roles.guard';
 import { AdminController } from './controller/admin.controller';
@@ -130,6 +132,7 @@ import { HousekeepingService } from './service/housekeeping.service';
     ]),
   ],
   controllers: [
+    MeterPhotosController,
     HealthController,
     AdminController,
     MemberController,
@@ -146,6 +149,7 @@ import { HousekeepingService } from './service/housekeeping.service';
     AuditController,
   ],
   providers: [
+    { provide: APP_INTERCEPTOR, useClass: VillageScopeInterceptor },
     LoginRateLimitGuard,
     AdminService,
     MemberService,

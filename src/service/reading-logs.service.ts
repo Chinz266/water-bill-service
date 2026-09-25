@@ -63,9 +63,16 @@ export class ReadingLogsService {
    * หรือการจดจะถูกลบ) จึงเป็น leftJoin ล้วน ๆ — แถวที่อ้างถึงของที่หายไปแล้ว
    * ยังคืนออกมาได้ตามปกติ โดยมีชื่อบ้าน/ชื่อคนแก้เป็น null
    */
-  async findAll(params: { bills_id?: number; limit?: number }) {
+  async findAll(params: {
+    bills_id?: number;
+    limit?: number;
+    villages_id: number;
+  }) {
     const query = this.logRepository
       .createQueryBuilder('log')
+      .where('member.villages_id = :villagesId', {
+        villagesId: params.villages_id,
+      })
       .leftJoin(MemberEntity, 'member', 'member.id = log.members_id')
       .leftJoin(AdminEntity, 'admin', 'admin.id = log.changed_by')
       .addSelect([

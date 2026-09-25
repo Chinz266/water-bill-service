@@ -2,7 +2,7 @@ import { Controller, Get, Param, ParseIntPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Roles } from 'src/auth/roles.decorator';
+import { Public } from 'src/auth/public.decorator';
 import {
   ProvinceEntity,
   DistrictEntity,
@@ -14,7 +14,7 @@ import {
  * เป็นข้อมูลอ้างอิงอ่านอย่างเดียว จึงมี controller เดียวจบ ไม่ต้องมี service แยก
  */
 @ApiTags('Locations (จังหวัด/อำเภอ/ตำบล)')
-@Roles('admin')
+@Public()
 @ApiBearerAuth()
 @Controller('locations')
 export class LocationsController {

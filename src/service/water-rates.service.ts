@@ -14,7 +14,7 @@ export class WaterRatesService {
     private adminRepository: Repository<AdminEntity>,
   ) {}
 
-  async create(createWaterRateDto: CreateWaterRateDto) {
+  async create(createWaterRateDto: CreateWaterRateDto, villagesId: number) {
     // water_rates.create_by ติด Foreign Key กับ admin.id (fk_water_rates_admin1)
     // ถ้าไม่เช็คก่อน MySQL จะโยน ER_NO_REFERENCED_ROW_2 ออกมาเป็น 500 ที่อ่านไม่รู้เรื่อง
     const admin = await this.adminRepository.findOneBy({
@@ -34,7 +34,7 @@ export class WaterRatesService {
         if ((createWaterRateDto.status ?? 'Active') === 'Active') {
           await manager.update(
             WaterRateEntity,
-            { status: 'Active' },
+            { status: 'Active', villages_id: villagesId },
             {
               status: 'Inactive',
               modify_by: createWaterRateDto.create_by,
@@ -45,6 +45,7 @@ export class WaterRatesService {
 
         const newRate = manager.create(WaterRateEntity, {
           ...createWaterRateDto,
+          villages_id: villagesId,
           create_date: new Date(),
         });
         return await manager.save(newRate);
@@ -52,17 +53,18 @@ export class WaterRatesService {
     );
   }
 
-  async findActive() {
+  async findActive(villagesId: number) {
     // ใช้คำสั่งหาเรทที่ status เป็น ACTIVE
     return await this.waterRateRepository.findOne({
-      where: { status: 'Active' },
+      where: { status: 'Active', villages_id: villagesId },
       order: { create_date: 'DESC' }, // เผื่อเหนียว ดึงตัวที่สร้างล่าสุดมา
     });
   }
 
   // ประวัติเรทค่าน้ำทั้งหมด (ใหม่สุดก่อน) — หน้าตั้งค่าใช้โชว์ว่าเคยปรับราคาเมื่อไรบ้าง
-  async findAll() {
+  async findAll(villagesId: number) {
     return await this.waterRateRepository.find({
+      where: { villages_id: villagesId },
       order: { create_date: 'DESC', id: 'DESC' },
     });
   }

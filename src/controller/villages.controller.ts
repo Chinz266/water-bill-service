@@ -32,8 +32,8 @@ export class VillagesController {
 
   @Get()
   @ApiOperation({ summary: 'ดึงข้อมูลหมู่บ้านทั้งหมด' })
-  async findAll() {
-    return await this.villagesService.findAll();
+  async findAll(@CurrentUser() user: JwtPayload) {
+    return await this.villagesService.findAll(user.villages_id!);
   }
 
   @Get(':id')

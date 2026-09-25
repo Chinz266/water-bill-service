@@ -129,8 +129,9 @@ export class ReportsService {
   // ==========================================
 
   /** เรื่องทั้งหมดทุกบ้าน (ใหม่สุดก่อน) */
-  async findAll() {
+  async findAll(villagesId: number) {
     const { entities, raw } = await this.detailQuery()
+      .where('member.villages_id = :villagesId', { villagesId })
       .orderBy('report.create_date', 'DESC')
       .getRawAndEntities<ReportDetailRow>();
 

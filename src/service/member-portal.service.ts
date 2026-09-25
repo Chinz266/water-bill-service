@@ -71,8 +71,12 @@ export class MemberPortalService {
   // ข้อมูลผู้ดูแลไว้ให้ลูกบ้านติดต่อ (เช่น ถามเรื่องชำระเงิน)
   // ส่งเฉพาะชื่อกับเบอร์ ไม่แตะอีเมล/รหัสผ่าน — /admin/all เป็นสิทธิ์ admin ลูกบ้านเรียกเองไม่ได้
   // ไม่ต้องกรอง role แล้ว: ทุกแถวในตาราง admin คือผู้ดูแล (บัญชีลูกบ้านอยู่ตาราง accounts)
-  async getAdminContacts() {
+  async getAdminContacts(accountId: number) {
+    const houses = await this.getMyHouses(accountId);
+    const villageIds = [...new Set(houses.map((h) => h.villages_id))];
+    if (!villageIds.length) return [];
     const admins = await this.memberRepository.manager.find(AdminEntity, {
+      where: { villages_id: In(villageIds) },
       select: { id: true, fname: true, lname: true, phone: true, photo: true },
       order: { id: 'ASC' },
     });

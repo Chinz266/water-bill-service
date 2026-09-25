@@ -1,3 +1,5 @@
+import { CurrentUser } from '../auth/current-user.decorator';
+import type { JwtPayload } from '../auth/auth.constants';
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UnassignedReadingsService } from 'src/service/unassigned-readings.service';
@@ -34,12 +36,13 @@ export class UnassignedReadingsController {
       '"มีบิลใหม่กว่าอยู่" ทันที ไม่ส่ง status มาจะได้เฉพาะ Pending',
   })
   async findAll(
+    @CurrentUser() user: JwtPayload,
     @Query('status') status?: string,
     @Query('villages_id') villagesId?: string,
   ) {
     return await this.service.findAll({
       status,
-      villages_id: villagesId ? +villagesId : undefined,
+      villages_id: user.villages_id!,
     });
   }
 

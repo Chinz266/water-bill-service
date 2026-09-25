@@ -111,6 +111,11 @@ describe('HTTP input boundaries', () => {
           lname: 'ระบบ',
           email: 'test@example.com',
           password: 'test-password',
+          village_name: 'Test',
+          village_no: '1',
+          provinces_id: 1,
+          districts_id: 1,
+          subdistricts_id: 1,
         })
       ).status,
     ).toBe(201);
@@ -119,6 +124,11 @@ describe('HTTP input boundaries', () => {
       lname: 'ระบบ',
       email: 'test@example.com',
       password: 'test-password',
+      village_name: 'Test',
+      village_no: '1',
+      provinces_id: 1,
+      districts_id: 1,
+      subdistricts_id: 1,
       admin_role: 'owner',
     });
     const response = (await extra.json()) as Record<string, unknown>;

@@ -27,8 +27,8 @@ export class ReportsController {
 
   @Get()
   @ApiOperation({ summary: 'ดูเรื่องที่ลูกบ้านแจ้งทั้งหมด (ใหม่สุดก่อน)' })
-  async findAll() {
-    return await this.reportsService.findAll();
+  async findAll(@CurrentUser() user: JwtPayload) {
+    return await this.reportsService.findAll(user.villages_id!);
   }
 
   @Patch(':id')

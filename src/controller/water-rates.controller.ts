@@ -1,3 +1,5 @@
+import { CurrentUser } from '../auth/current-user.decorator';
+import type { JwtPayload } from '../auth/auth.constants';
 import { Controller, Get, Post, Body } from '@nestjs/common';
 import { CreateWaterRateDto } from 'src/dto/create-water-rate.dto';
 import { WaterRatesService } from 'src/service/water-rates.service';
@@ -14,20 +16,26 @@ export class WaterRatesController {
 
   // รับ POST Request ที่ /water-rates
   @Post()
-  async create(@Body() createWaterRateDto: CreateWaterRateDto) {
+  async create(
+    @Body() createWaterRateDto: CreateWaterRateDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
     // ใช้ Validator หรือ Pipe ตรวจสอบข้อมูลก่อนได้ (ถ้ามี)
-    return await this.waterRatesService.create(createWaterRateDto);
+    return await this.waterRatesService.create(
+      { ...createWaterRateDto, create_by: user.sub },
+      user.villages_id!,
+    );
   }
 
   // รับ GET Request ที่ /water-rates/active
   @Get('active')
-  async findActive() {
-    return await this.waterRatesService.findActive();
+  async findActive(@CurrentUser() user: JwtPayload) {
+    return await this.waterRatesService.findActive(user.villages_id!);
   }
 
   // ประวัติเรทค่าน้ำทั้งหมด — ใช้ในหน้าตั้งค่าเรทค่าน้ำ
   @Get()
-  async findAll() {
-    return await this.waterRatesService.findAll();
+  async findAll(@CurrentUser() user: JwtPayload) {
+    return await this.waterRatesService.findAll(user.villages_id!);
   }
 }

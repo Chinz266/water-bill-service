@@ -70,8 +70,9 @@ export class AdminService {
     };
   }
 
-  findAll(): Promise<PublicAdmin[]> {
+  findAll(adminId: number): Promise<PublicAdmin[]> {
     return this.adminRepository.find({
+      where: { id: adminId },
       select: AdminService.PUBLIC_COLUMNS,
       order: { id: 'ASC' },
     });

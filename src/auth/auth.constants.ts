@@ -21,6 +21,7 @@ export type AdminRole = 'owner' | 'staff';
 export interface JwtPayload {
   /** id ของบัญชี (มาตรฐาน JWT ใช้ชื่อ sub) */
   sub: number;
+  villages_id?: number | null;
   // 🌟 nullable เพราะบัญชีลูกบ้าน (role='member') ล็อกอินด้วยเบอร์ ไม่มีอีเมล
   email: string | null;
   role: UserRole;

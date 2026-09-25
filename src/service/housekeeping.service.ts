@@ -3,7 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { readdir } from 'fs/promises';
 import { join } from 'path';
-import { In, LessThan, Repository } from 'typeorm';
+import { In, LessThan, Raw, Repository } from 'typeorm';
 import { BillEntity } from '../entity/bill.entity';
 import { MeterReadingEntity } from '../entity/meter-reading.entity';
 import { UnassignedReadingEntity } from '../entity/unassigned-reading.entity';
@@ -64,8 +64,8 @@ export class HousekeepingService {
    * โดยไม่มีใครเปิดหน้าเว็บก่อน — ซึ่งของเดิมทำไม่ได้
    */
   @Cron(CronExpression.EVERY_DAY_AT_1AM)
-  async markOverdueBills(): Promise<number> {
-    const affected = await this.billsService.markOverdue();
+  async markOverdueBills(villagesId?: number): Promise<number> {
+    const affected = await this.billsService.markOverdue(villagesId);
     if (affected > 0) {
       this.logger.log(`ดีดบิลที่เลยกำหนดเป็น Overdue จำนวน ${affected} ใบ`);
     }
@@ -84,14 +84,26 @@ export class HousekeepingService {
    * (หน้าเว็บต้องเช็คค่านี้ก่อนขึ้นรูป ไม่งั้นจะได้ 404)
    */
   @Cron('0 3 * * *')
-  async purgeExpiredPhotos(): Promise<number> {
+  async purgeExpiredPhotos(villagesId?: number): Promise<number> {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - HousekeepingService.PHOTO_RETENTION_DAYS);
 
     // บิลที่จ่ายแล้วและถูกแตะครั้งสุดท้ายก่อน cutoff — ไล่จาก bills ไปหา readings
     // เพราะเงื่อนไข "จ่ายแล้ว" อยู่ที่ฝั่งบิล ส่วนรูปอยู่ที่ฝั่งการจด
     const paidOldBills = await this.billRepository.find({
-      where: { payment_status: 'Paid', modify_date: LessThan(cutoff) },
+      where: {
+        payment_status: 'Paid',
+        modify_date: LessThan(cutoff),
+        ...(villagesId
+          ? {
+              meter_readings_id: Raw(
+                (alias) =>
+                  `${alias} IN (SELECT r.id FROM meter_readings r JOIN members m ON m.id = r.members_id WHERE m.villages_id = :villagesId)`,
+                { villagesId },
+              ),
+            }
+          : {}),
+      },
       select: { id: true, meter_readings_id: true },
     });
     if (paidOldBills.length === 0) return 0;
@@ -128,14 +140,18 @@ export class HousekeepingService {
    * ทันที เก็บไว้ต่อจึงมีแต่ไฟล์ที่กินดิสก์โดยไม่มีวันถูกใช้
    */
   @Cron('30 3 * * *')
-  async discardStaleUnassigned(): Promise<number> {
+  async discardStaleUnassigned(villagesId?: number): Promise<number> {
     const cutoff = new Date();
     cutoff.setDate(
       cutoff.getDate() - HousekeepingService.UNASSIGNED_STALE_DAYS,
     );
 
     const stale = await this.unassignedRepository.find({
-      where: { status: 'Pending', create_date: LessThan(cutoff) },
+      where: {
+        status: 'Pending',
+        create_date: LessThan(cutoff),
+        ...(villagesId ? { villages_id: villagesId } : {}),
+      },
     });
 
     for (const row of stale) {
@@ -214,7 +230,7 @@ export class HousekeepingService {
    *
    * ไม่ลบอะไรทั้งสิ้น เป็นการนับอย่างเดียว เพราะคนที่กดดูควรเห็นก่อนว่าจะหายอะไรไป
    */
-  async status() {
+  async status(villagesId: number) {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - HousekeepingService.PHOTO_RETENTION_DAYS);
 
@@ -226,11 +242,29 @@ export class HousekeepingService {
     const [purgeablePhotos, pendingUnassigned, staleUnassigned] =
       await Promise.all([
         this.billRepository.count({
-          where: { payment_status: 'Paid', modify_date: LessThan(cutoff) },
+          where: {
+            payment_status: 'Paid',
+            modify_date: LessThan(cutoff),
+            ...(villagesId
+              ? {
+                  meter_readings_id: Raw(
+                    (alias) =>
+                      `${alias} IN (SELECT r.id FROM meter_readings r JOIN members m ON m.id = r.members_id WHERE m.villages_id = :villagesId)`,
+                    { villagesId },
+                  ),
+                }
+              : {}),
+          },
         }),
-        this.unassignedRepository.count({ where: { status: 'Pending' } }),
         this.unassignedRepository.count({
-          where: { status: 'Pending', create_date: LessThan(staleCutoff) },
+          where: { status: 'Pending', villages_id: villagesId },
+        }),
+        this.unassignedRepository.count({
+          where: {
+            status: 'Pending',
+            create_date: LessThan(staleCutoff),
+            villages_id: villagesId,
+          },
         }),
       ]);
 

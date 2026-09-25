@@ -123,9 +123,13 @@ export class BillsController {
   async scanBatch(
     @UploadedFiles() files: Express.Multer.File[],
     @Body() dto: ScanBatchDto,
+    @CurrentUser() user: JwtPayload,
   ) {
     for (const file of files ?? []) await validateImage(file);
-    return await this.scanBatchService.analyze(files, dto);
+    return await this.scanBatchService.analyze(files, {
+      ...dto,
+      villages_id: user.villages_id!,
+    });
   }
 
   @Delete(':id')
@@ -143,10 +147,11 @@ export class BillsController {
       'เรียกแล้วจะดีดบิลที่เลยกำหนดเป็น Overdue ให้อัตโนมัติก่อนคิดยอด — ' +
       'ไม่ต้องมีใครไปกดเปลี่ยนสถานะเองอีก',
   })
-  async outstanding(@Query('villages_id') villagesId?: string) {
-    return await this.billsService.outstandingByMember(
-      villagesId ? +villagesId : undefined,
-    );
+  async outstanding(
+    @CurrentUser() user: JwtPayload,
+    @Query('villages_id') villagesId?: string,
+  ) {
+    return await this.billsService.outstandingByMember(user.villages_id!);
   }
 
   @Get('missing')
@@ -161,12 +166,13 @@ export class BillsController {
   async missing(
     @Query('month') month: string,
     @Query('year') year: string,
+    @CurrentUser() user: JwtPayload,
     @Query('villages_id') villagesId?: string,
   ) {
     return await this.billsService.findMissingBills(
       month,
       year,
-      villagesId ? +villagesId : undefined,
+      user.villages_id!,
     );
   }
 
@@ -203,9 +209,9 @@ export class BillsController {
 
   @Get()
   @ApiOperation({ summary: 'ดูประวัติบิลค่าน้ำ' })
-  async findAll() {
+  async findAll(@CurrentUser() user: JwtPayload) {
     // 🌟 เช็คว่ามีคำว่า return คืนค่ากลับไปให้หน้าบ้านไหม
-    return await this.billsService.findAll();
+    return await this.billsService.findAll(user.villages_id!);
   }
 
   @Get(':id')

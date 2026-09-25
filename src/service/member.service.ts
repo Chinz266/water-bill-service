@@ -23,8 +23,8 @@ export class MemberService {
     private readonly readingLogsService: ReadingLogsService,
   ) {}
 
-  findAll(): Promise<MemberEntity[]> {
-    return this.memberRepository.find();
+  findAll(villagesId: number): Promise<MemberEntity[]> {
+    return this.memberRepository.find({ where: { villages_id: villagesId } });
   }
 
   // ดึงข้อมูลสมาชิกตาม ID
@@ -112,6 +112,7 @@ export class MemberService {
     cluster_group_id: string | null | undefined,
     sequence_index: number | null | undefined,
     selfId?: number,
+    villagesId?: number,
   ): Promise<void> {
     const group =
       typeof cluster_group_id === 'string' && cluster_group_id.trim() !== ''
@@ -149,6 +150,7 @@ export class MemberService {
     const taken = await this.memberRepository.findOneBy({
       cluster_group_id: group,
       sequence_index: sequence,
+      villages_id: villagesId,
     });
 
     if (taken && taken.id !== selfId) {
@@ -167,6 +169,8 @@ export class MemberService {
     await this.assertClusterPosition(
       userData.cluster_group_id,
       userData.sequence_index,
+      undefined,
+      userData.villages_id,
     );
 
     // 🌟 กันซ้ำที่ "บ้านเลขที่" อย่างเดียว เพราะ 1 บ้าน = 1 มิเตอร์ = 1 บิล
@@ -176,6 +180,7 @@ export class MemberService {
       const houseNo = userData.house_no.trim();
       const existing = await this.memberRepository.findOneBy({
         house_no: houseNo,
+        villages_id: userData.villages_id,
       });
       if (existing) {
         throw new UnprocessableEntityException(
@@ -263,6 +268,7 @@ export class MemberService {
     if (houseNo) {
       const existing = await this.memberRepository.findOneBy({
         house_no: houseNo,
+        villages_id: dto.villages_id,
       });
       if (existing) {
         throw new UnprocessableEntityException(
@@ -350,6 +356,7 @@ export class MemberService {
       cluster.cluster_group_id,
       cluster.sequence_index,
       member.id,
+      member.villages_id,
     );
 
     // 🌟 กันซ้ำที่บ้านเลขที่อย่างเดียว (ยกเว้นตัวเอง) — เหตุผลเดียวกับตอนสร้าง
@@ -357,6 +364,7 @@ export class MemberService {
     if (houseNo) {
       const existing = await this.memberRepository.findOneBy({
         house_no: houseNo,
+        villages_id: member.villages_id,
       });
       if (existing && existing.id !== member.id) {
         throw new UnprocessableEntityException(

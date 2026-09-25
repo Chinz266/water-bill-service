@@ -1,3 +1,5 @@
+import { CurrentUser } from '../auth/current-user.decorator';
+import type { JwtPayload } from '../auth/auth.constants';
 import { Body, Controller, Post } from '@nestjs/common';
 import { MemberService } from 'src/service/member.service';
 import { UpdateInitialReadingDto } from 'src/dto/update-initial-reading.dto';
@@ -16,8 +18,8 @@ export class MemberController {
   constructor(private readonly memberService: MemberService) {}
 
   @Post('/all')
-  findAll() {
-    return this.memberService.findAll();
+  findAll(@CurrentUser() user: JwtPayload) {
+    return this.memberService.findAll(user.villages_id!);
   }
 
   @Post('/find-one')

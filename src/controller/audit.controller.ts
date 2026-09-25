@@ -1,3 +1,5 @@
+import { CurrentUser } from '../auth/current-user.decorator';
+import type { JwtPayload } from '../auth/auth.constants';
 import { Controller, Get, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ReadingFlagsService } from 'src/service/reading-flags.service';
@@ -33,10 +35,12 @@ export class AuditController {
       'แถวที่ชี้ไปบิลที่ไม่มีแล้วจึงเป็นเรื่องปกติ ไม่ใช่ข้อมูลเสีย',
   })
   async readingLogs(
+    @CurrentUser() user: JwtPayload,
     @Query('bills_id') billsId?: string,
     @Query('limit') limit?: string,
   ) {
     return await this.readingLogsService.findAll({
+      villages_id: user.villages_id!,
       bills_id: billsId ? +billsId : undefined,
       limit: limit ? +limit : undefined,
     });
@@ -51,11 +55,13 @@ export class AuditController {
       'คือสัญญาณ ส่วนคนที่ติดครั้งเดียวในรอบปีคือเรื่องปกติของหน้างาน',
   })
   async flags(
+    @CurrentUser() user: JwtPayload,
     @Query('flag_type') flagType?: string,
     @Query('members_id') membersId?: string,
     @Query('limit') limit?: string,
   ) {
     return await this.readingFlagsService.findAll({
+      villages_id: user.villages_id!,
       flag_type: flagType,
       members_id: membersId ? +membersId : undefined,
       limit: limit ? +limit : undefined,
@@ -70,16 +76,22 @@ export class AuditController {
       'เกณฑ์ตั้งไว้แน่นเกินของจริง ควรปรับเกณฑ์ (villages.usage_spike_ratio) ' +
       'ไม่ใช่ปล่อยให้คนกดผ่านต่อไป เพราะนิสัยกดผ่านจะลามไปถึงใบที่ผิดจริง',
   })
-  async flagSummary(@Query('days') days?: string) {
-    return await this.readingFlagsService.summary(days ? +days : 30);
+  async flagSummary(
+    @CurrentUser() user: JwtPayload,
+    @Query('days') days?: string,
+  ) {
+    return await this.readingFlagsService.summary(
+      days ? +days : 30,
+      user.villages_id!,
+    );
   }
 
   @Get('housekeeping')
   @ApiOperation({
     summary: 'มีอะไรรอเก็บกวาดอยู่บ้าง (นับอย่างเดียว ไม่ลบอะไร)',
   })
-  async housekeeping() {
-    return await this.housekeepingService.status();
+  async housekeeping(@CurrentUser() user: JwtPayload) {
+    return await this.housekeepingService.status(user.villages_id!);
   }
 
   @Post('housekeeping/run')
@@ -90,14 +102,19 @@ export class AuditController {
       'ตีทิ้งข้อมูลกำพร้าที่ค้างเกิน 90 วัน และลบไฟล์รูปที่ไม่มีใครอ้างถึง\n\n' +
       '⚠️ การลบไฟล์รูปกู้คืนไม่ได้ — ดู GET /audit/housekeeping ก่อนว่าจะหายอะไรไปบ้าง',
   })
-  async runHousekeeping() {
+  async runHousekeeping(@CurrentUser() user: JwtPayload) {
     return {
-      overdue_marked: await this.housekeepingService.markOverdueBills(),
-      photos_purged: await this.housekeepingService.purgeExpiredPhotos(),
+      overdue_marked: await this.housekeepingService.markOverdueBills(
+        user.villages_id!,
+      ),
+      photos_purged: await this.housekeepingService.purgeExpiredPhotos(
+        user.villages_id!,
+      ),
       unassigned_discarded:
-        await this.housekeepingService.discardStaleUnassigned(),
-      orphan_files_removed:
-        await this.housekeepingService.removeOrphanPhotoFiles(),
+        await this.housekeepingService.discardStaleUnassigned(
+          user.villages_id!,
+        ),
+      orphan_files_removed: 0, // Global orphan-file cleanup is reserved for the scheduled system job.
     };
   }
 }

@@ -2,6 +2,10 @@ import { InputValue } from '../security/input-value';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateMemberDto {
+  @ApiPropertyOptional({ description: 'ID ของลูกบ้าน (ใช้ตอนแก้ไข)' })
+  @InputValue('integer', { min: 1, max: 2147483647 })
+  id?: number;
+
   @ApiProperty({ description: 'ชื่อจริง', example: 'สมชาย' })
   @InputValue('text', { maxLength: 45 })
   fname!: string;

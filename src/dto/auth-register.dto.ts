@@ -6,9 +6,33 @@ import {
   MinLength,
   MaxLength,
   IsByteLength,
+  IsInt,
+  Min,
 } from 'class-validator';
 
 export class AuthRegisterDto {
+  @IsString()
+  @Matches(/\S/, { message: 'กรุณากรอกชื่อหมู่บ้าน' })
+  @MaxLength(200)
+  village_name!: string;
+
+  @IsString()
+  @Matches(/\S/, { message: 'กรุณากรอกหมู่ที่' })
+  @MaxLength(45)
+  village_no!: string;
+
+  @IsInt()
+  @Min(1)
+  provinces_id!: number;
+
+  @IsInt()
+  @Min(1)
+  districts_id!: number;
+
+  @IsInt()
+  @Min(1)
+  subdistricts_id!: number;
+
   @ApiProperty({ description: 'ชื่อจริงของผู้ใช้', example: 'สมชาย' })
   @IsString()
   @Matches(/\S/, { message: 'กรุณากรอกชื่อ' })

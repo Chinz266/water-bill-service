@@ -1,21 +1,27 @@
 {
-  "completedAt": "2026-09-05T18:34:11.617Z",
+  "completedAt": "2026-09-23T09:32:44.592Z",
   "passed": true,
   "checks": [
     "Backup SHA-256 and restored row counts match for every table",
     "Restored image bytes match (synthetic fixture kept separate from real backup)",
     "Actual password login and JWT authorization",
-    "Registration cannot elevate role through extra JSON fields",
+    "Public signup atomically creates a separate village; ignores forged ownership",
     "Create reading + bill, exact amount and retry after lost response without duplication",
     "Rejected duplicate leaves no orphan meter reading",
     "Resident sees only linked household and cannot read other bills or accept payment",
-    "Staff cannot edit historical overdue bills",
+    "Village ownership is checked before historical/paid bill rules",
     "Payment is persisted and a paid bill cannot be overwritten",
-    "Real database readiness; vision available",
+    "House numbers, active rates, admin profiles, resident contacts and lists are village scoped",
+    "Cross-village read/write/payment/delete/reference attacks rejected on 29 paths",
+    "Meter evidence requires authenticated village ownership or linked resident household",
+    "Database ownership overrides stale village claims; unassigned legacy accounts fail closed",
+    "Invalid signup creates neither an account nor an orphan village",
+    "Village maintenance discards only its own stale queue; other village evidence remains",
+    "Real database readiness; vision unavailable (degraded response verified)",
     "AI outage returns controlled errors and degraded readiness without stopping billing API"
   ],
   "sourceTables": 20,
   "sourceUnchanged": true,
   "testDatabaseRemoved": true,
-  "backup": "C:\\Users\\CHz\\Desktop\\water-bill\\water-bill-service\\backups\\2026-09-05T18-34-05-239Z-8b476f73"
+  "backup": "C:\\Users\\ajatu\\waterBill\\water-bill-service\\backups\\2026-09-23T09-32-12-804Z-84d8fd1b"
 }

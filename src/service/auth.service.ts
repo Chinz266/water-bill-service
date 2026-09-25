@@ -8,6 +8,8 @@ import { JwtService } from '@nestjs/jwt';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import { AdminEntity } from 'src/entity/admin.entity';
+import { VillageEntity } from 'src/entity/village.entity';
+import { DistrictEntity, SubdistrictEntity } from 'src/entity/location.entity';
 import { AccountEntity } from 'src/entity/account.entity';
 import { MemberEntity } from 'src/entity/member.entity';
 import { AccountMemberEntity } from 'src/entity/account-member.entity';
@@ -28,6 +30,7 @@ const SALT_ROUNDS = 10;
  */
 export interface AuthUser {
   id: number;
+  villages_id: number | null;
   fname: string | null;
   lname: string | null;
   email: string | null;
@@ -71,6 +74,7 @@ export class AuthService {
   private toAuthUser(admin: AdminEntity): AuthUser {
     return {
       id: admin.id,
+      villages_id: admin.villages_id,
       fname: admin.fname ?? null,
       lname: admin.lname ?? null,
       email: admin.email,
@@ -89,6 +93,7 @@ export class AuthService {
   private toMemberAuthUser(account: AccountEntity): AuthUser {
     return {
       id: account.id,
+      villages_id: null,
       fname: null,
       lname: null,
       email: null,
@@ -107,6 +112,7 @@ export class AuthService {
   private async issueToken(user: AuthUser): Promise<AuthResult> {
     const payload: JwtPayload = {
       sub: user.id,
+      villages_id: user.villages_id,
       email: user.email,
       role: user.role,
       // 🌟 ฝัง admin_role ลง token ด้วย เพื่อให้ด่านแก้บิล (PATCH /bills/:id/reading)
@@ -139,15 +145,53 @@ export class AuthService {
     // 🌟 เก็บเฉพาะ hash ไม่เก็บรหัสผ่านจริง ถ้าฐานข้อมูลรั่วก็ย้อนกลับเป็นรหัสเดิมไม่ได้
     const passwordHash = await bcrypt.hash(data.password, SALT_ROUNDS);
 
-    const admin = this.adminRepository.create({
-      fname: data.fname,
-      lname: data.lname,
-      email: data.email,
-      password: passwordHash,
-      createDate: new Date(),
-    });
-    const saved = await this.adminRepository.save(admin);
-    return this.issueToken(this.toAuthUser(saved));
+    try {
+      return await this.adminRepository.manager.transaction(async (manager) => {
+        const district = await manager.findOneBy(DistrictEntity, {
+          id: data.districts_id,
+          province_id: data.provinces_id,
+        });
+        const subdistrict = await manager.findOneBy(SubdistrictEntity, {
+          id: data.subdistricts_id,
+          district_id: data.districts_id,
+        });
+        if (!district || !subdistrict)
+          throw new UnprocessableEntityException(
+            'จังหวัด อำเภอ และตำบลไม่สัมพันธ์กัน',
+          );
+        const saved = await manager.save(
+          manager.create(AdminEntity, {
+            fname: data.fname.trim(),
+            lname: data.lname.trim(),
+            email: data.email.trim(),
+            password: passwordHash,
+            admin_role: 'owner',
+            createDate: new Date(),
+          }),
+        );
+        const village = await manager.save(
+          manager.create(VillageEntity, {
+            village_name: data.village_name.trim(),
+            village_no: data.village_no.trim(),
+            provinces_id: data.provinces_id,
+            districts_id: data.districts_id,
+            subdistricts_id: data.subdistricts_id,
+            zip_code: subdistrict.zip_code
+              ? String(subdistrict.zip_code)
+              : undefined,
+            create_by: saved.id,
+            billing_month: 'EVERY_MONTH',
+          }),
+        );
+        saved.villages_id = village.id;
+        await manager.save(saved);
+        return this.issueToken(this.toAuthUser(saved));
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === 'ER_DUP_ENTRY')
+        throw new UnprocessableEntityException('อีเมลนี้ถูกใช้งานแล้ว');
+      throw error;
+    }
   }
 
   // เข้าสู่ระบบ — คืน token ให้หน้าบ้านเก็บไว้แนบกับ request ถัดไป

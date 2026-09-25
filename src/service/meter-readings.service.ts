@@ -5,7 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
@@ -89,8 +89,14 @@ export class MeterReadingsService {
     return await this.meterReadingRepository.save(newReading);
   }
 
-  async findAll() {
+  async findAll(villagesId: number) {
+    const members = await this.memberRepository.find({
+      where: { villages_id: villagesId },
+      select: { id: true },
+    });
+    if (!members.length) return [];
     return await this.meterReadingRepository.find({
+      where: { members_id: In(members.map((m) => m.id)) },
       order: { reading_date: 'DESC' },
     });
   }

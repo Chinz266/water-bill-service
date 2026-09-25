@@ -67,6 +67,7 @@ export class ReadingFlagsService {
    * ทุกเดือนคือสัญญาณ ส่วนคนที่ติดครั้งเดียวในรอบปีคือเรื่องปกติของหน้างาน
    */
   async findAll(params: {
+    villages_id: number;
     flag_type?: string;
     members_id?: number;
     limit?: number;
@@ -77,6 +78,9 @@ export class ReadingFlagsService {
 
     const query = this.flagRepository
       .createQueryBuilder('flag')
+      .where('member.villages_id = :villagesId', {
+        villagesId: params.villages_id,
+      })
       .leftJoin(
         MeterReadingEntity,
         'reading',
@@ -141,7 +145,7 @@ export class ReadingFlagsService {
    * ด่านที่ถูกกดผ่านเกือบทุกใบแปลว่าเกณฑ์ตั้งไว้แน่นเกินของจริง ควรปรับเกณฑ์
    * ไม่ใช่ปล่อยให้คนกดผ่านต่อไป เพราะนิสัยกดผ่านจะลามไปถึงใบที่ผิดจริง
    */
-  async summary(days = 30) {
+  async summary(days = 30, villagesId: number) {
     const since = new Date();
     since.setDate(since.getDate() - Math.max(1, days));
 
@@ -153,7 +157,14 @@ export class ReadingFlagsService {
         'SUM(CASE WHEN flag.confirmed_by IS NULL THEN 0 ELSE 1 END)',
         'confirmed_by_person',
       )
+      .innerJoin(
+        MeterReadingEntity,
+        'reading',
+        'reading.id = flag.meter_readings_id',
+      )
+      .innerJoin(MemberEntity, 'member', 'member.id = reading.members_id')
       .where('flag.create_date >= :since', { since })
+      .andWhere('member.villages_id = :villagesId', { villagesId })
       .groupBy('flag.flag_type')
       .orderBy('total', 'DESC')
       .getRawMany<{
