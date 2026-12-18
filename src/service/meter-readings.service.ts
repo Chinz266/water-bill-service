@@ -53,10 +53,9 @@ export class MeterReadingsService {
     private readonly photoMetadataService: PhotoMetadataService,
   ) {
     // URL ของ Python vision service (best.pt) ตั้งค่าผ่าน .env ได้
-    this.visionServiceUrl = this.configService.get<string>(
-      'VISION_SERVICE_URL',
-      'http://127.0.0.1:8000',
-    );
+    this.visionServiceUrl = this.configService
+      .get<string>('VISION_SERVICE_URL', 'http://127.0.0.1:8000')
+      .replace(/\/+$/, '');
   }
 
   // ==========================================

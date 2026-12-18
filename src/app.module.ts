@@ -76,17 +76,36 @@ import { HousekeepingService } from './service/housekeeping.service';
     //    ค่า default ตรงกับของเดิมทุกตัว เครื่องที่ไม่มี .env จึงยังรันได้เหมือนเดิม
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        type: 'mysql' as const,
-        host: config.get<string>('DB_HOST') ?? 'localhost',
-        port: Number(config.get<string>('DB_PORT') ?? 3306),
-        username: config.get<string>('DB_USERNAME') ?? 'root',
-        password: config.get<string>('DB_PASSWORD') ?? '',
-        database: config.get<string>('DB_DATABASE') ?? 'water-bill-db',
-        charset: 'utf8mb4', // 🌟 บังคับ connection เป็น utf8mb4 ไม่งั้นภาษาไทยจะเก็บเป็น ????? (เพี้ยน)
-        entities: [__dirname + '/**/*.entity{.ts,.js}'],
-        synchronize: false, // ห้ามเปิด — ดู docs/known-issues.md
-      }),
+      useFactory: (config: ConfigService) => {
+        const useSsl = config.get<string>('DB_SSL') === 'true';
+        const poolLimit = Number(config.get<string>('DB_POOL_LIMIT') ?? 10);
+        return {
+          type: 'mysql' as const,
+          host: config.get<string>('DB_HOST') ?? 'localhost',
+          port: Number(config.get<string>('DB_PORT') ?? 3306),
+          username: config.get<string>('DB_USERNAME') ?? 'root',
+          password: config.get<string>('DB_PASSWORD') ?? '',
+          database: config.get<string>('DB_DATABASE') ?? 'water-bill-db',
+          charset: 'utf8mb4', // 🌟 บังคับ connection เป็น utf8mb4 ไม่งั้นภาษาไทยจะเก็บเป็น ????? (เพี้ยน)
+          entities: [__dirname + '/**/*.entity{.ts,.js}'],
+          synchronize: false, // ห้ามเปิด — ดู docs/known-issues.md
+          ...(useSsl
+            ? {
+                ssl: {
+                  rejectUnauthorized:
+                    config.get<string>('DB_SSL_REJECT_UNAUTHORIZED') !==
+                    'false',
+                },
+              }
+            : {}),
+          extra: {
+            connectionLimit:
+              Number.isInteger(poolLimit) && poolLimit > 0 ? poolLimit : 10,
+            connectTimeout: 10000,
+            enableKeepAlive: true,
+          },
+        };
+      },
     }),
     // 🔐 อ่านกุญแจเซ็น JWT จาก .env — ถ้าไม่ตั้งไว้จะโยน error ตั้งแต่ตอน boot
     //    ตั้งใจให้ล้มเลยดีกว่าปล่อยให้ระบบรันด้วย secret ค่าว่าง ซึ่งใครก็ปลอม token ได้
@@ -94,17 +113,24 @@ import { HousekeepingService } from './service/housekeeping.service';
       global: true,
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
-        const secret = config.get<string>('JWT_SECRET');
+        const secret = config.get<string>('JWT_SECRET')?.trim();
         if (!secret) {
           throw new Error(
             'ไม่พบ JWT_SECRET ใน .env — คัดลอกจาก .env.example แล้วใส่ค่าสุ่มของคุณเอง',
           );
         }
+        if (process.env.NODE_ENV === 'production' && secret.length < 32) {
+          throw new Error(
+            'JWT_SECRET ใน production ต้องยาวอย่างน้อย 32 ตัวอักษร',
+          );
+        }
         return {
           secret,
+          verifyOptions: { algorithms: ['HS256'] },
           // cast เพราะ @nestjs/jwt ประกาศ expiresIn เป็น template type ของ ms ('1d' | '2h' | ...)
           // ซึ่งรับ string ธรรมดาจาก .env ตรง ๆ ไม่ได้
           signOptions: {
+            algorithm: 'HS256',
             expiresIn: config.get<string>('JWT_EXPIRES_IN') ?? '1d',
           } as JwtModuleOptions['signOptions'],
         };

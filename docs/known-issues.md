@@ -53,8 +53,6 @@
 
 **`Table 'meters' doesn't exist` / `Unknown column 'MeterReadingEntity.meters_id'`** — ยังไม่ได้รัน `db/migrate-meters.sql`
 
-**`Table 'tenancies' doesn't exist` / `Unknown column 'BillEntity.tenancy_id'`** — ยังไม่ได้รัน `db/migrate-tenancies.sql` (ต้องรันหลัง `migrate-bill-arrears.sql`)
-
 **`Table 'unassigned_readings' doesn't exist`** — ยังไม่ได้รัน `db/migrate-unassigned-readings.sql`
 
 **`Unknown column 'VillageEntity.usage_warn_ratio'` / `'gps_near_m'`** — ยังไม่ได้รัน `db/migrate-village-usage-thresholds.sql`

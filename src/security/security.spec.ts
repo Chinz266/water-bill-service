@@ -188,4 +188,17 @@ describe('HTTP input boundaries', () => {
     expect(response?.status).toBe(429);
     expect(Number(response?.headers.get('retry-after'))).toBeGreaterThan(0);
   });
+  it('sets defensive HTTP security headers and hides x-powered-by', async () => {
+    const res = await fetch(base + '/login', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost:4200',
+        'Access-Control-Request-Method': 'POST',
+      },
+    });
+    expect(res.headers.get('x-powered-by')).toBeNull();
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+  });
 });

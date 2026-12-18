@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
@@ -277,14 +278,12 @@ export async function verifyVillageIsolation(c: any): Promise<string[]> {
   checks.push(
     'Meter evidence requires authenticated village ownership or linked resident household',
   );
-  const legacyToken = await app
-    .get(JwtService)
-    .signAsync({
-      sub: secondAdmin,
-      role: 'admin',
-      admin_role: 'owner',
-      villages_id: village,
-    });
+  const legacyToken = await app.get(JwtService).signAsync({
+    sub: secondAdmin,
+    role: 'admin',
+    admin_role: 'owner',
+    villages_id: village,
+  });
   assert.deepEqual(
     (await check('GET', '/villages', undefined, legacyToken, 200)).map(
       (v: any) => v.id,

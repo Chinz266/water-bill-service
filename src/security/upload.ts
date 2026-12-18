@@ -44,7 +44,7 @@ export const imageUploadOptions: MulterOptions = {
           chunks = [];
           callback(
             new PayloadTooLargeException(
-              'รูปทั้งหมดในหนึ่งคำขอต้องมีขนาดรวมไม่เกิน 32 MB',
+              'รูปทั้งหมดในหนึ่งคำขอต้องมีขนาดรวมไม่เกิน 100 MB',
             ),
           );
           return;

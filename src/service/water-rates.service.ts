@@ -22,7 +22,7 @@ export class WaterRatesService {
     });
     if (!admin) {
       throw new BadRequestException(
-        `ไม่พบผู้ดูแลระบบรหัส ${createWaterRateDto.create_by} กรุณารัน "npm run seed:admin" เพื่อสร้างแอดมินเริ่มต้นก่อนบันทึกเรทค่าน้ำ`,
+        `ไม่พบผู้ดูแลระบบรหัส ${createWaterRateDto.create_by} กรุณาเข้าสู่ระบบใหม่อีกครั้ง`,
       );
     }
 
@@ -57,7 +57,7 @@ export class WaterRatesService {
     // ใช้คำสั่งหาเรทที่ status เป็น ACTIVE
     return await this.waterRateRepository.findOne({
       where: { status: 'Active', villages_id: villagesId },
-      order: { create_date: 'DESC' }, // เผื่อเหนียว ดึงตัวที่สร้างล่าสุดมา
+      order: { create_date: 'DESC', id: 'DESC' }, // เผื่อเหนียว ดึงตัวที่สร้างล่าสุดมา
     });
   }
 

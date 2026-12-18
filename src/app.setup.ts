@@ -22,6 +22,18 @@ export function configureApp(app: NestExpressApplication): void {
   }
   const server = app.getHttpAdapter().getInstance();
   server.disable('x-powered-by');
+  server.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    if (production) {
+      res.setHeader(
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains',
+      );
+    }
+    next();
+  });
   if (process.env.TRUST_PROXY) {
     // Explicit addresses/CIDRs only; do not trust all clients or a variable hop count.
     const proxies = process.env.TRUST_PROXY.split(',')

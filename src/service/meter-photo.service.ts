@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto';
 import { mkdir, readFile, unlink, writeFile } from 'fs/promises';
 import { join } from 'path';
 import sharp from 'sharp';
+import { MAX_IMAGE_PIXELS } from '../security/upload';
 
 /**
  * เก็บรูปหน้าปัดมิเตอร์ที่ถ่ายตอนจดเลข
@@ -42,14 +43,19 @@ export class MeterPhotoService {
       throw new BadRequestException('รูปมิเตอร์มีขนาดใหญ่เกินไป');
     }
 
-    const match = /^data:image\/[a-z+]+;base64,(.+)$/i.exec(dataUrl.trim());
+    const match =
+      /^data:image\/(jpeg|jpg|png|webp|heic|heif);base64,(.+)$/i.exec(
+        dataUrl.trim(),
+      );
     if (!match) {
       throw new BadRequestException('รูปมิเตอร์ที่ส่งมาไม่ใช่รูปภาพที่อ่านได้');
     }
 
     let jpeg: Buffer;
     try {
-      jpeg = await sharp(Buffer.from(match[1], 'base64'))
+      jpeg = await sharp(Buffer.from(match[2], 'base64'), {
+        limitInputPixels: MAX_IMAGE_PIXELS,
+      })
         // rotate() ที่ไม่ใส่องศา = หมุนตาม EXIF ของกล้องมือถือ แล้วลบ EXIF ทิ้ง
         // ไม่ทำแล้วรูปจากบางรุ่นจะตะแคงเวลาเปิดดูบนเว็บ ทั้งที่ตอนถ่ายเห็นตรง
         .rotate()

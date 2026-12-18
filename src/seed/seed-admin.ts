@@ -24,6 +24,7 @@ const dataSource = new DataSource({
   username: process.env.DB_USERNAME ?? 'root',
   password: process.env.DB_PASSWORD ?? '',
   database: process.env.DB_DATABASE ?? 'water-bill-db',
+  charset: 'utf8mb4',
   entities: [AdminEntity],
   synchronize: false,
 });
@@ -183,7 +184,9 @@ async function main(): Promise<void> {
 
   console.log(`✅ สร้างแอดมินเริ่มต้นสำเร็จ (id: ${saved.id})`);
   console.log(`   อีเมล: ${email}`);
-  console.log(`   รหัสผ่าน: ${password}`);
+  if (process.env.NODE_ENV !== 'production') {
+    console.log(`   รหัสผ่าน: ${password}`);
+  }
 }
 
 /** ให้สคริปต์อื่นเรียกได้ (db-setup) — โยน error ต่อ ไม่กลืนไว้เองเหมือนตอนรันเดี่ยว */

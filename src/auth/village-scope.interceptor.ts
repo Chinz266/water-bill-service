@@ -100,10 +100,14 @@ export class VillageScopeInterceptor implements NestInterceptor {
     };
     if (!allowed[controller]?.includes(handler))
       throw new ForbiddenException('ไม่มีสิทธิ์ใช้งานรายการนี้');
-    const body = req.body ?? {};
+    const body: Record<string, unknown> =
+      req.body && typeof req.body === 'object'
+        ? (req.body as Record<string, unknown>)
+        : {};
     if (
+      typeof body.evidence_photo === 'string' &&
       body.evidence_photo &&
-      !String(body.evidence_photo).startsWith('data:image/')
+      !body.evidence_photo.startsWith('data:image/')
     )
       throw new ForbiddenException('กรุณาแนบรูปภาพใหม่ผ่านหน้าจดมิเตอร์');
     if (
@@ -137,7 +141,11 @@ export class VillageScopeInterceptor implements NestInterceptor {
         unassigned:
           'SELECT id FROM unassigned_readings WHERE id = ? AND villages_id = ?',
       };
-      if (!(await this.db.query(queries[kind], [id, villageId])).length)
+      const rows: unknown[] = await this.db.query(queries[kind], [
+        id,
+        villageId,
+      ]);
+      if (!rows.length)
         throw new NotFoundException('ไม่พบข้อมูลในหมู่บ้านของคุณ');
     };
     const idKind: Record<string, string> = {

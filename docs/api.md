@@ -27,8 +27,6 @@ Swagger อยู่ที่ `http://localhost:3000/api` — ตารางน
 | DELETE           | `/bills/:id`                                                                  | บิลที่ `Paid` แล้วลบไม่ได้                   |
 | GET/POST         | `/meters/member/:membersId`, `/meters/register`                               | ทะเบียนมิเตอร์ของบ้าน                        |
 | POST             | `/meters/replace`                                                             | **เปลี่ยนมิเตอร์ — หน่วยค้างเข้าบิลถัดไปเอง** |
-| GET/POST         | `/tenancies/member/:membersId`, `/tenancies/start`                            | ผู้อยู่อาศัยแต่ละช่วง                        |
-| POST             | `/tenancies/move-out`                                                         | **ย้ายออก — จดครั้งสุดท้าย + ออกบิลปิดยอด**   |
 | GET/POST         | `/readings/unassigned`                                                        | คิวรูปที่ยังออกบิลไม่ได้ (ไม่รู้บ้าน / ด่านตีกลับ) |
 | GET              | `/readings/unassigned/:id?month=&year=`                                       | รูปหนึ่งใบ + บ้านที่เป็นไปได้ 5 อันดับ        |
 | POST             | `/readings/unassigned/:id/assign`, `/discard`                                 | อนุมัติแล้วออกบิล / ตีทิ้ง                    |

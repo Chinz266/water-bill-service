@@ -149,7 +149,7 @@ export class BillsController {
   })
   async outstanding(
     @CurrentUser() user: JwtPayload,
-    @Query('villages_id') villagesId?: string,
+    @Query('villages_id') _villagesId?: string,
   ) {
     return await this.billsService.outstandingByMember(user.villages_id!);
   }
@@ -167,7 +167,7 @@ export class BillsController {
     @Query('month') month: string,
     @Query('year') year: string,
     @CurrentUser() user: JwtPayload,
-    @Query('villages_id') villagesId?: string,
+    @Query('villages_id') _villagesId?: string,
   ) {
     return await this.billsService.findMissingBills(
       month,
@@ -229,8 +229,12 @@ export class BillsController {
       '(ลูกบ้านโดนเก็บซ้ำจากก้อนที่จ่ายไปแล้ว)\n\n' +
       'ตอบกลับมี settled_bill_ids บอกว่าปิดใบไหนไปพร้อมกันบ้าง',
   })
-  async pay(@Param('id') id: string, @Body('paid_by') paidBy?: number) {
-    return await this.billsService.payBill(+id, paidBy);
+  async pay(
+    @Param('id') id: string,
+    @CurrentUser() user: JwtPayload,
+    @Body('paid_by') paidBy?: number,
+  ) {
+    return await this.billsService.payBill(+id, paidBy ?? user.sub);
   }
 
   @Patch(':id/reading')

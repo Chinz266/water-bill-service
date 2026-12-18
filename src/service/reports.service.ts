@@ -68,7 +68,7 @@ export class ReportsService {
 
   private validatePhoto(photo: string | null | undefined): string | null {
     if (!photo) return null;
-    if (!photo.startsWith('data:image/')) {
+    if (!/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(photo.trim())) {
       throw new BadRequestException('ไฟล์แนบต้องเป็นรูปภาพเท่านั้น');
     }
     if (photo.length > REPORT_PHOTO_MAX) {

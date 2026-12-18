@@ -38,7 +38,7 @@ export class UnassignedReadingsController {
   async findAll(
     @CurrentUser() user: JwtPayload,
     @Query('status') status?: string,
-    @Query('villages_id') villagesId?: string,
+    @Query('villages_id') _villagesId?: string,
   ) {
     return await this.service.findAll({
       status,
@@ -82,9 +82,10 @@ export class UnassignedReadingsController {
   })
   async discard(
     @Param('id') id: string,
+    @CurrentUser() user: JwtPayload,
     @Body('note') note?: string,
     @Body('resolved_by') resolvedBy?: number,
   ) {
-    return await this.service.discard(+id, note, resolvedBy);
+    return await this.service.discard(+id, note, resolvedBy ?? user.sub);
   }
 }

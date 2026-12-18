@@ -20,6 +20,7 @@ export class MeterPhotosController {
 
   @Get(':filename')
   @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
   async findOne(
     @Param('filename') filename: string,
     @CurrentUser() user: JwtPayload,
@@ -27,7 +28,7 @@ export class MeterPhotosController {
     if (!/^[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(filename))
       throw new NotFoundException();
     const paths = [`/uploads/meters/${filename}`, `uploads/meters/${filename}`];
-    const rows =
+    const rows: unknown[] =
       user.role === 'admin'
         ? await this.db.query(
             'SELECT r.id FROM meter_readings r JOIN members m ON m.id = r.members_id WHERE r.evidence_photo IN (?, ?) AND m.villages_id = ? UNION SELECT u.id FROM unassigned_readings u WHERE u.evidence_photo IN (?, ?) AND u.villages_id = ?',
@@ -38,8 +39,9 @@ export class MeterPhotosController {
             [...paths, user.sub],
           );
     if (!rows.length) throw new NotFoundException();
+    let file: Awaited<ReturnType<typeof open>> | undefined;
     try {
-      const file = await open(
+      file = await open(
         join(process.cwd(), 'uploads', 'meters', filename),
         'r',
       );
@@ -51,6 +53,7 @@ export class MeterPhotosController {
             : 'image/jpeg',
       });
     } catch {
+      await file?.close().catch(() => undefined);
       throw new NotFoundException();
     }
   }

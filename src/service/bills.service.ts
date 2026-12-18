@@ -1553,8 +1553,6 @@ export class BillsService {
     has_photo?: boolean;
     /** admin.id ของคนที่กดยืนยันข้ามด่าน — ติดไว้กับธงเพื่อให้ไล่ดูได้ว่าใครกด */
     confirmed_by?: number | null;
-    /** บิลปิดยอดตอนย้ายออก — ข้ามการทบยอดค้าง เพราะทบเองอยู่แล้วในเส้นทางนั้น */
-    skip_arrears?: boolean;
   }) {
     // ตรวจเดือน/ปีก่อนทุกอย่าง — คิวรีหาบิลซ้ำและการเทียบลำดับเดือนข้างล่างพึ่งค่านี้ทั้งหมด
     // ตั้งแต่บรรทัดนี้ลงไปใช้ billing_month/billing_year ของ period เท่านั้น (เติมศูนย์แล้ว)
@@ -1750,9 +1748,7 @@ export class BillsService {
 
     // ยอดค้างสะสมของบ้านหลังนี้ ณ วินาทีนี้ — ตัดใบที่กำลังจะถูกจดทับออก
     // ไม่งั้นตอนกด "จดทับ" ยอดของใบเดิมจะถูกทบเข้าไปในใบที่มาแทนที่ตัวมันเอง
-    const arrears = params.skip_arrears
-      ? { arrears_amount: 0, covered: [] as BillEntity[] }
-      : this.resolveArrears(otherBills);
+    const arrears = this.resolveArrears(otherBills);
 
     const total_amount = usage_unit * Number(rate.price_per_unit);
 

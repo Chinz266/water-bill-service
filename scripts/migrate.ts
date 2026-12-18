@@ -348,7 +348,12 @@ async function record(
   await connection.query(
     'INSERT INTO `schema_migrations` (`name`, `checksum`, `applied_by`, `baselined`) VALUES (?, ?, ?, ?) ' +
       'ON DUPLICATE KEY UPDATE `checksum` = VALUES(`checksum`), `applied_at` = CURRENT_TIMESTAMP',
-    [file.name, file.checksum, process.env.USERNAME ?? null, baselined ? 1 : 0],
+    [
+      file.name,
+      file.checksum,
+      process.env.USERNAME ?? process.env.USER ?? null,
+      baselined ? 1 : 0,
+    ],
   );
 }
 

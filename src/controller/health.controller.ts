@@ -23,7 +23,7 @@ export class HealthController {
         })
         .catch(() => undefined),
       fetch(
-        `${process.env.VISION_SERVICE_URL ?? 'http://127.0.0.1:8000'}/health`,
+        `${(process.env.VISION_SERVICE_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '')}/health`,
         {
           signal: AbortSignal.timeout(3000),
         },

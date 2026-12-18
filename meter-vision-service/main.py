@@ -10,6 +10,7 @@ Model classes:
     11   = border_water_meter_number  (กรอบล้อมรอบเลขมิเตอร์ทั้งหมด)
 """
 
+import asyncio
 import io
 import os
 import logging
@@ -19,6 +20,15 @@ os.environ["YOLO_AUTOINSTALL"] = "false"
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from PIL import Image
+try:
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except ImportError:
+    try:
+        import pi_heif
+        pi_heif.register_heif_opener()
+    except ImportError:
+        pass
 from ultralytics import YOLO
 from upload_limits import UploadLimitMiddleware, MAX_FILE_BYTES, MAX_IMAGE_PIXELS
 
@@ -337,6 +347,19 @@ def health():
     return {"status": "ok", "model": MODEL_PATH, "classes": model.names}
 
 
+def _decode_and_read(image_bytes: bytes):
+    try:
+        source = Image.open(io.BytesIO(image_bytes))
+        if source.width * source.height > MAX_IMAGE_PIXELS:
+            raise ValueError("image exceeds 40 megapixels")
+        img = source.convert("RGB")
+    except Exception as e:
+        logger.warning(f"Invalid uploaded image: {e}")
+        raise HTTPException(status_code=400, detail="invalid image")
+
+    return read_meter(img)
+
+
 @app.post("/detect")
 async def detect(file: UploadFile = File(...)):
     image_bytes = await file.read(MAX_FILE_BYTES + 1)
@@ -345,15 +368,7 @@ async def detect(file: UploadFile = File(...)):
     if not image_bytes:
         raise HTTPException(status_code=400, detail="empty file")
 
-    try:
-        source = Image.open(io.BytesIO(image_bytes))
-        if source.width * source.height > MAX_IMAGE_PIXELS:
-            raise ValueError("image exceeds 40 megapixels")
-        img = source.convert("RGB")
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"invalid image: {e}")
-
-    parsed = read_meter(img)
+    parsed = await asyncio.to_thread(_decode_and_read, image_bytes)
 
     if parsed["success"]:
         logger.info(
@@ -376,4 +391,8 @@ async def detect(file: UploadFile = File(...)):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
+    uvicorn.run(
+        app,
+        host=os.getenv("HOST", "127.0.0.1"),
+        port=int(os.getenv("PORT", "8000")),
+    )

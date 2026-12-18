@@ -1,5 +1,5 @@
 import { Controller, Get, Param, ParseIntPipe } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Public } from 'src/auth/public.decorator';
@@ -15,7 +15,6 @@ import {
  */
 @ApiTags('Locations (จังหวัด/อำเภอ/ตำบล)')
 @Public()
-@ApiBearerAuth()
 @Controller('locations')
 export class LocationsController {
   constructor(

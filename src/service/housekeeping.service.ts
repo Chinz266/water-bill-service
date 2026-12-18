@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { readdir } from 'fs/promises';
+import { readdir, stat } from 'fs/promises';
 import { join } from 'path';
 import { In, LessThan, Raw, Repository } from 'typeorm';
 import { BillEntity } from '../entity/bill.entity';
@@ -43,6 +43,16 @@ export class HousekeepingService {
   /** ข้อมูลกำพร้าที่ค้างเกินนี้ = ไม่มีใครจะกลับมาจับคู่แล้ว */
   static readonly UNASSIGNED_STALE_DAYS = 90;
 
+  /**
+   * ช่วงเวลาเผื่อก่อนลบไฟล์รูปที่ยังไม่มีแถวใน DB อ้างถึง (1 ชั่วโมง)
+   * ป้องกันไม่ให้ cron ลบไฟล์ที่กำลังอัปโหลดอยู่ระหว่างรันทรานแซกชัน
+   */
+  static readonly ORPHAN_GRACE_MS = 60 * 60 * 1000;
+
+  private isCronDisabled(): boolean {
+    return process.env.CRON_ENABLED === 'false';
+  }
+
   constructor(
     @InjectRepository(BillEntity)
     private readonly billRepository: Repository<BillEntity>,
@@ -64,6 +74,11 @@ export class HousekeepingService {
    * โดยไม่มีใครเปิดหน้าเว็บก่อน — ซึ่งของเดิมทำไม่ได้
    */
   @Cron(CronExpression.EVERY_DAY_AT_1AM)
+  async scheduledMarkOverdueBills(): Promise<void> {
+    if (this.isCronDisabled()) return;
+    await this.markOverdueBills();
+  }
+
   async markOverdueBills(villagesId?: number): Promise<number> {
     const affected = await this.billsService.markOverdue(villagesId);
     if (affected > 0) {
@@ -84,6 +99,11 @@ export class HousekeepingService {
    * (หน้าเว็บต้องเช็คค่านี้ก่อนขึ้นรูป ไม่งั้นจะได้ 404)
    */
   @Cron('0 3 * * *')
+  async scheduledPurgeExpiredPhotos(): Promise<void> {
+    if (this.isCronDisabled()) return;
+    await this.purgeExpiredPhotos();
+  }
+
   async purgeExpiredPhotos(villagesId?: number): Promise<number> {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - HousekeepingService.PHOTO_RETENTION_DAYS);
@@ -140,6 +160,11 @@ export class HousekeepingService {
    * ทันที เก็บไว้ต่อจึงมีแต่ไฟล์ที่กินดิสก์โดยไม่มีวันถูกใช้
    */
   @Cron('30 3 * * *')
+  async scheduledDiscardStaleUnassigned(): Promise<void> {
+    if (this.isCronDisabled()) return;
+    await this.discardStaleUnassigned();
+  }
+
   async discardStaleUnassigned(villagesId?: number): Promise<number> {
     const cutoff = new Date();
     cutoff.setDate(
@@ -184,6 +209,11 @@ export class HousekeepingService {
    * มาเทียบกับฐานข้อมูลเป็นงานที่หนักกว่าตัวอื่นในไฟล์นี้มาก
    */
   @Cron('0 4 * * 0')
+  async scheduledRemoveOrphanPhotoFiles(): Promise<void> {
+    if (this.isCronDisabled()) return;
+    await this.removeOrphanPhotoFiles();
+  }
+
   async removeOrphanPhotoFiles(): Promise<number> {
     let files: string[];
     try {
@@ -211,9 +241,17 @@ export class HousekeepingService {
     }
 
     let removed = 0;
+    const graceCutoff = Date.now() - HousekeepingService.ORPHAN_GRACE_MS;
     for (const name of files) {
       const storedPath = `/uploads/meters/${name}`;
       if (referenced.has(storedPath)) continue;
+
+      try {
+        const info = await stat(join(this.photoDir, name));
+        if (info.mtimeMs > graceCutoff) continue;
+      } catch {
+        continue;
+      }
 
       await this.meterPhotoService.remove(storedPath);
       removed += 1;
