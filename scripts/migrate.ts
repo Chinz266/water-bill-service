@@ -53,6 +53,8 @@ import { config as loadEnv } from 'dotenv';
 // (อ้างจากตำแหน่งไฟล์ ไม่ใช่ cwd — prestart ถูกเรียกจากที่ไหนก็ได้)
 loadEnv({ path: path.resolve(__dirname, '..', '.env'), quiet: true });
 
+const USE_SSL = process.env.DB_SSL === 'true';
+
 const DB = {
   host: process.env.DB_HOST ?? 'localhost',
   port: Number(process.env.DB_PORT ?? 3306),
@@ -62,6 +64,16 @@ const DB = {
   password: process.env.DB_PASSWORD ?? '',
   // app.module.ts อ่านจาก .env ชุดเดียวกันนี้แล้ว ไม่ต้องแก้สองที่อีก
   database: process.env.DB_DATABASE ?? process.env.DB_NAME ?? 'water-bill-db',
+  charset: 'utf8mb4',
+  ...(USE_SSL
+    ? {
+        ssl: {
+          minVersion: 'TLSv1.2' as const,
+          rejectUnauthorized:
+            process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false',
+        },
+      }
+    : {}),
 };
 
 /**
@@ -92,9 +104,113 @@ const MIGRATION_PATTERN = /^migrate-.*\.sql$/;
 const ALREADY_EXISTS = new Set([
   'ER_DUP_FIELDNAME', // ADD COLUMN ซ้ำ
   'ER_DUP_KEYNAME', // ADD KEY / ADD UNIQUE ซ้ำ
+  'ER_FK_DUP_NAME', // ADD CONSTRAINT / FOREIGN KEY ซ้ำ
   'ER_TABLE_EXISTS_ERROR', // CREATE TABLE ซ้ำ
   'ER_CANT_DROP_FIELD_OR_KEY', // DROP ของที่ถูกลบไปแล้ว
 ]);
+
+/**
+ * แตกคำสั่ง `ALTER TABLE t ADD COLUMN a, ADD KEY (a), ADD CONSTRAINT ...` เป็นคำสั่งย่อยทีละข้อสำหรับ TiDB
+ * เพราะ TiDB ไม่อนุญาตให้เพิ่มคอลัมน์แล้วอ้างถึงคอลัมน์นั้นใน AFTER / KEY / FOREIGN KEY ภายใน ALTER TABLE คำสั่งเดียวกัน
+ */
+function expandAlterForTiDB(statement: string): string[] {
+  const withoutComments = statement
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*(--|#).*$/gm, '')
+    .trim();
+
+  const headerMatch = /^ALTER\s+TABLE\s+(`[^`]+`|\w+)\s+([\s\S]+)$/i.exec(
+    withoutComments,
+  );
+  if (!headerMatch) return [statement];
+
+  const tableRef = headerMatch[1];
+  const body = headerMatch[2].trim();
+
+  // แยก clause ที่ระดับวงเล็บ 0 และอยู่นอก string/backtick
+  const parts: string[] = [];
+  let current = '';
+  let depth = 0;
+  let quote: string | null = null;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    const next = body[i + 1];
+
+    if (quote) {
+      current += ch;
+      if (ch === '\\') {
+        current += next ?? '';
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '(') {
+      depth++;
+      current += ch;
+      continue;
+    }
+    if (ch === ')') {
+      depth = Math.max(0, depth - 1);
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 0) {
+      parts.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) parts.push(current.trim());
+
+  // ถ้ามีมากกว่า 1 clause และทุกตัวขึ้นต้นด้วยคำสั่งย่อยของ ALTER TABLE ให้แยกเป็นทีละคำสั่ง
+  const alterOp =
+    /^(ADD|DROP|MODIFY|CHANGE|ALTER|RENAME|CONVERT|CHARACTER|DEFAULT|COLLATE)\b/i;
+  if (parts.length <= 1 || !parts.every((p) => alterOp.test(p))) {
+    return [statement];
+  }
+
+  return parts.map((clause) => `ALTER TABLE ${tableRef} ${clause}`);
+}
+
+/**
+ * แปลง syntax เฉพาะของ MariaDB ในคำสั่ง ALTER TABLE ให้รันบน MySQL 8 / TiDB ได้ด้วย
+ * - ลบ IF NOT EXISTS / IF EXISTS ใน ALTER TABLE (error ซ้ำถูกดักด้วย ALREADY_EXISTS อยู่แล้ว)
+ * - สำหรับ TiDB: แตก multi-clause ALTER TABLE เป็นคำสั่งย่อยทีละข้อ
+ */
+function prepareStatementsForDb(
+  statement: string,
+  isTiDB: boolean,
+): string[] {
+  if (!/\bALTER\s+TABLE\b/i.test(statement)) return [statement];
+  const normalized = statement
+    .replace(
+      /\b(ADD\s+(?:UNIQUE\s+)?(?:INDEX|KEY))\s+IF\s+NOT\s+EXISTS\b/gi,
+      '$1',
+    )
+    .replace(/\b(FOREIGN\s+KEY)\s+IF\s+NOT\s+EXISTS\b/gi, '$1')
+    .replace(/\b(DROP\s+FOREIGN\s+KEY)\s+IF\s+EXISTS\b/gi, '$1')
+    .replace(/\b(DROP\s+COLUMN)\s+IF\s+EXISTS\b/gi, '$1')
+    .replace(/\b(CHANGE\s+COLUMN)\s+IF\s+EXISTS\b/gi, '$1');
+
+  return isTiDB ? expandAlterForTiDB(normalized) : [normalized];
+}
+
+async function detectTiDB(connection: Connection): Promise<boolean> {
+  const [rows] = await connection.query<RowDataPacket[]>(
+    'SELECT VERSION() AS ver',
+  );
+  return /tidb/i.test(String(rows[0]?.ver ?? ''));
+}
 
 interface MigrationFile {
   name: string;
@@ -361,28 +477,45 @@ async function record(
 async function runFile(
   connection: Connection,
   file: MigrationFile,
+  isTiDB: boolean,
 ): Promise<number> {
   const statements = splitStatements(file.sql);
   let skipped = 0;
 
   for (const [index, statement] of statements.entries()) {
-    try {
-      await connection.query(statement);
-    } catch (error) {
-      const err = error as { code?: string; message?: string };
-      if (err.code && ALREADY_EXISTS.has(err.code)) {
-        // เกิดตอนไฟล์เคยรันไปได้ครึ่งทางแล้วพัง (DDL ของ MySQL ย้อนกลับไม่ได้)
-        // ข้ามแล้วไปต่อ เพื่อให้รันซ้ำจนจบไฟล์ได้ ไม่ใช่ติดค้างตรงคำสั่งเดิมตลอดไป
-        console.log(
-          `    ↷ ข้ามคำสั่งที่ ${index + 1} — มีอยู่แล้ว (${err.code})`,
+    const queries = prepareStatementsForDb(statement, isTiDB);
+    for (const query of queries) {
+      try {
+        await connection.query(query);
+      } catch (error) {
+        const err = error as { code?: string; message?: string };
+        if (err.code && ALREADY_EXISTS.has(err.code)) {
+          // เกิดตอนไฟล์เคยรันไปได้ครึ่งทางแล้วพัง (DDL ของ MySQL ย้อนกลับไม่ได้)
+          // ข้ามแล้วไปต่อ เพื่อให้รันซ้ำจนจบไฟล์ได้ ไม่ใช่ติดค้างตรงคำสั่งเดิมตลอดไป
+          console.log(
+            `    ↷ ข้ามคำสั่งที่ ${index + 1} — มีอยู่แล้ว (${err.code})`,
+          );
+          skipped++;
+          continue;
+        }
+        // TiDB ไม่อนุญาตให้เปลี่ยน collation ระหว่าง utf8mb4_general_ci <-> utf8mb4_unicode_ci บนคอลัมน์ที่มี index
+        // แต่ตารางนั้นเป็น utf8mb4 อยู่แล้ว (รองรับภาษาไทยครบถ้วน) จึงข้ามคำสั่ง CONVERT ได้ปลอดภัย
+        if (
+          isTiDB &&
+          /CONVERT\s+TO\s+CHARACTER\s+SET\s+utf8mb4/i.test(query) &&
+          /Unsupported converting collation/i.test(err.message ?? '')
+        ) {
+          console.log(
+            `    ↷ ข้ามคำสั่งที่ ${index + 1} — ตารางเป็น utf8mb4 อยู่แล้ว (TiDB)`,
+          );
+          skipped++;
+          continue;
+        }
+        console.error(
+          `\n❌ ${file.name} พังที่คำสั่งที่ ${index + 1}:\n${query.trim().slice(0, 400)}\n`,
         );
-        skipped++;
-        continue;
+        throw error;
       }
-      console.error(
-        `\n❌ ${file.name} พังที่คำสั่งที่ ${index + 1}:\n${statement.trim().slice(0, 400)}\n`,
-      );
-      throw error;
     }
   }
 
@@ -521,6 +654,7 @@ async function migrate(
     return;
   }
 
+  const isTiDB = await detectTiDB(connection);
   console.log(`\n▶ จะรัน ${targets.length} ไฟล์:\n`);
   for (const file of targets) {
     const seen = applied.get(file.name);
@@ -530,7 +664,7 @@ async function migrate(
       );
     }
 
-    const skipped = await runFile(connection, file);
+    const skipped = await runFile(connection, file, isTiDB);
     await record(connection, file, false);
     console.log(
       `  ✅ ${file.name}${skipped ? ` (ข้าม ${skipped} คำสั่งที่มีอยู่แล้ว)` : ''}`,

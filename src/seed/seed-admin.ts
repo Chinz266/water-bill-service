@@ -17,6 +17,8 @@ const password = process.env.SEED_ADMIN_PASSWORD ?? 'password123';
 const fname = process.env.SEED_ADMIN_FNAME ?? 'สมหญิง';
 const lname = process.env.SEED_ADMIN_LNAME ?? 'ใจดี';
 
+const useSsl = process.env.DB_SSL === 'true';
+
 const dataSource = new DataSource({
   type: 'mysql',
   host: process.env.DB_HOST ?? 'localhost',
@@ -25,6 +27,15 @@ const dataSource = new DataSource({
   password: process.env.DB_PASSWORD ?? '',
   database: process.env.DB_DATABASE ?? 'water-bill-db',
   charset: 'utf8mb4',
+  ...(useSsl
+    ? {
+        ssl: {
+          minVersion: 'TLSv1.2',
+          rejectUnauthorized:
+            process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false',
+        },
+      }
+    : {}),
   entities: [AdminEntity],
   synchronize: false,
 });

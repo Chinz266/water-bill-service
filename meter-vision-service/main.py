@@ -12,8 +12,10 @@ Model classes:
 
 import asyncio
 import io
+import json
 import os
 import logging
+from pathlib import Path
 
 # Serving an uploaded image must never trigger pip installation at runtime.
 os.environ["YOLO_AUTOINSTALL"] = "false"
@@ -29,20 +31,24 @@ except ImportError:
         pi_heif.register_heif_opener()
     except ImportError:
         pass
-from ultralytics import YOLO
 from upload_limits import UploadLimitMiddleware, MAX_FILE_BYTES, MAX_IMAGE_PIXELS
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("meter-vision")
 
 # --- config ---
-MODEL_PATH = os.getenv("MODEL_PATH", "best.pt")
+MODEL_PATH = os.getenv(
+    "MODEL_PATH",
+    "best.onnx" if Path("best.onnx").exists() else "best.pt",
+)
+META_PATH = os.getenv("META_PATH", "model_meta.json")
 IMG_SIZE = int(os.getenv("IMG_SIZE", "800"))
 # 0.35 ตามที่ README ระบุไว้แต่แรก — เคยถูกดันขึ้นเป็น 0.8 ซึ่งอันตรายกว่าที่คิด:
 # หลักที่เบลอ/สะท้อนแสงจะถูกทิ้งเงียบ ๆ เลขเลยหายไปหนึ่งหลัก (1250 → 125)
 # แล้วหลักที่เหลือทุกตัวมั่นใจ ≥ 0.8 หมด ค่า confidence ที่รายงานจึงสูงตลอด
 # กลายเป็นอ่านผิดแบบยอดคลาด 10 เท่าโดยที่หน้าจอขึ้นว่า "อ่านได้ชัดเจน"
 CONF_THRESHOLD = float(os.getenv("CONF_THRESHOLD", "0.35"))
+IOU_THRESHOLD = float(os.getenv("IOU_THRESHOLD", "0.45"))
 
 DIGIT_CLASSES = set(range(10))          # 0-9
 CLASS_DECIMAL_POINT = 10
@@ -66,13 +72,222 @@ CROP_PAD_X = 3.0
 # คุมความสูงที่นี่เองจึงได้กรอบที่ตั้งใจจริง ๆ และไม่ต้องมีค่า pad แนวตั้งแยกอีกตัว
 CROP_ASPECT = 3.0
 
+DEFAULT_CLASS_NAMES = {
+    0: "0",
+    1: "1",
+    2: "2",
+    3: "3",
+    4: "4",
+    5: "5",
+    6: "6",
+    7: "7",
+    8: "8",
+    9: "9",
+    10: "border_decimal_point",
+    11: "border_water_meter_number",
+}
+
+
+def _load_meta_names() -> dict[int, str]:
+    meta_file = Path(META_PATH)
+    if meta_file.exists():
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            raw_names = meta.get("names")
+            if isinstance(raw_names, dict):
+                return {int(k): str(v) for k, v in raw_names.items()}
+        except Exception as e:
+            logger.warning(f"Failed to read {META_PATH}: {e}")
+    return DEFAULT_CLASS_NAMES
+
+
+class OnnxDetector:
+    """รัน YOLO ผ่าน ONNX Runtime อย่างเดียว (ไม่ต้องพึ่ง PyTorch ลด RAM เหลือ ~200MB สำหรับ Render Free)"""
+
+    def __init__(self, model_path: str, img_size: int):
+        import numpy as np
+        import onnxruntime as ort
+
+        self.np = np
+        self.img_size = img_size
+        self.names = _load_meta_names()
+
+        sess_opts = ort.SessionOptions()
+        sess_opts.intra_op_num_threads = int(os.getenv("ORT_THREADS", "1"))
+        sess_opts.inter_op_num_threads = 1
+        sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+
+        self.session = ort.InferenceSession(
+            model_path,
+            sess_options=sess_opts,
+            providers=["CPUExecutionProvider"],
+        )
+        self.input_name = self.session.get_inputs()[0].name
+        in_shape = self.session.get_inputs()[0].shape
+        if len(in_shape) == 4 and isinstance(in_shape[2], int) and in_shape[2] > 0:
+            self.img_size = in_shape[2]
+
+        logger.info(
+            f"ONNX model loaded from '{model_path}' "
+            f"(input={in_shape}, outputs={[o.shape for o in self.session.get_outputs()]})"
+        )
+
+    def _letterbox(self, img: Image.Image):
+        """ย่อภาพแบบคงอัตราส่วน + เติมขอบสีเทา (114) ให้ตรงกับ Ultralytics LetterBox"""
+        np = self.np
+        orig_w, orig_h = img.size
+        size = self.img_size
+
+        scale = min(size / orig_w, size / orig_h)
+        new_w = int(round(orig_w * scale))
+        new_h = int(round(orig_h * scale))
+        pad_x = (size - new_w) / 2.0
+        pad_y = (size - new_h) / 2.0
+
+        resized = img.resize((new_w, new_h), Image.Resampling.BILINEAR)
+        canvas = Image.new("RGB", (size, size), (114, 114, 114))
+        canvas.paste(resized, (int(round(pad_x - 0.1)), int(round(pad_y - 0.1))))
+
+        arr = np.asarray(canvas, dtype=np.float32) / 255.0
+        arr = np.transpose(arr, (2, 0, 1))  # HWC -> CHW
+        arr = np.expand_dims(arr, axis=0)  # -> NCHW
+        return arr, scale, pad_x, pad_y, orig_w, orig_h
+
+    def _nms(self, boxes, scores, iou_threshold: float):
+        np = self.np
+        if len(boxes) == 0:
+            return []
+        x1, y1, x2, y2 = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
+        areas = np.maximum(0.0, x2 - x1) * np.maximum(0.0, y2 - y1)
+        order = scores.argsort()[::-1]
+        keep = []
+        while order.size > 0:
+            i = int(order[0])
+            keep.append(i)
+            if order.size == 1:
+                break
+            xx1 = np.maximum(x1[i], x1[order[1:]])
+            yy1 = np.maximum(y1[i], y1[order[1:]])
+            xx2 = np.minimum(x2[i], x2[order[1:]])
+            yy2 = np.minimum(y2[i], y2[order[1:]])
+            inter = np.maximum(0.0, xx2 - xx1) * np.maximum(0.0, yy2 - yy1)
+            union = areas[i] + areas[order[1:]] - inter + 1e-6
+            iou = inter / union
+            order = order[1:][iou <= iou_threshold]
+        return keep
+
+    def predict_detections(self, image: Image.Image) -> list[dict]:
+        np = self.np
+        blob, scale, pad_x, pad_y, orig_w, orig_h = self._letterbox(image)
+        raw = self.session.run(None, {self.input_name: blob})[0]
+        detections = []
+
+        # End-to-end NMS-free (YOLO26 / YOLOv10): [1, 300, 6] -> [x1, y1, x2, y2, conf, cls]
+        if raw.ndim == 3 and raw.shape[2] == 6:
+            preds = raw[0]
+            mask = preds[:, 4] >= CONF_THRESHOLD
+            for row in preds[mask]:
+                x1, y1, x2, y2, conf, cls_id = row.tolist()
+                x1 = max(0.0, min(orig_w, (x1 - pad_x) / scale))
+                y1 = max(0.0, min(orig_h, (y1 - pad_y) / scale))
+                x2 = max(0.0, min(orig_w, (x2 - pad_x) / scale))
+                y2 = max(0.0, min(orig_h, (y2 - pad_y) / scale))
+                cx, cy = _center([x1, y1, x2, y2])
+                detections.append(
+                    {
+                        "cls": int(round(cls_id)),
+                        "conf": float(conf),
+                        "xyxy": [x1, y1, x2, y2],
+                        "cx": cx,
+                        "cy": cy,
+                    }
+                )
+            return detections
+
+        # YOLOv8 / YOLO11 มาตรฐาน: [1, 4+C, N]
+        preds = raw[0]
+        if preds.shape[0] < preds.shape[1]:
+            preds = preds.T
+        boxes_cxcywh = preds[:, :4]
+        class_scores = preds[:, 4:]
+        cls_ids = np.argmax(class_scores, axis=1)
+        confs = class_scores[np.arange(len(preds)), cls_ids]
+
+        mask = confs >= CONF_THRESHOLD
+        boxes_cxcywh, cls_ids, confs = boxes_cxcywh[mask], cls_ids[mask], confs[mask]
+        if len(confs) == 0:
+            return []
+
+        xyxy = np.empty_like(boxes_cxcywh)
+        xyxy[:, 0] = boxes_cxcywh[:, 0] - boxes_cxcywh[:, 2] / 2.0
+        xyxy[:, 1] = boxes_cxcywh[:, 1] - boxes_cxcywh[:, 3] / 2.0
+        xyxy[:, 2] = boxes_cxcywh[:, 0] + boxes_cxcywh[:, 2] / 2.0
+        xyxy[:, 3] = boxes_cxcywh[:, 1] + boxes_cxcywh[:, 3] / 2.0
+
+        for c in np.unique(cls_ids):
+            c_idx = np.where(cls_ids == c)[0]
+            for k in self._nms(xyxy[c_idx], confs[c_idx], IOU_THRESHOLD):
+                idx = c_idx[k]
+                x1, y1, x2, y2 = xyxy[idx].tolist()
+                x1 = max(0.0, min(orig_w, (x1 - pad_x) / scale))
+                y1 = max(0.0, min(orig_h, (y1 - pad_y) / scale))
+                x2 = max(0.0, min(orig_w, (x2 - pad_x) / scale))
+                y2 = max(0.0, min(orig_h, (y2 - pad_y) / scale))
+                cx, cy = _center([x1, y1, x2, y2])
+                detections.append(
+                    {
+                        "cls": int(c),
+                        "conf": float(confs[idx]),
+                        "xyxy": [x1, y1, x2, y2],
+                        "cx": cx,
+                        "cy": cy,
+                    }
+                )
+        return detections
+
+
+class UltralyticsDetector:
+    """โหมดดั้งเดิมสำหรับรัน best.pt ด้วย ultralytics ในเครื่องพัฒนา"""
+
+    def __init__(self, model_path: str, img_size: int):
+        from ultralytics import YOLO
+
+        self.img_size = img_size
+        logger.info(f"Loading YOLO model from '{model_path}' ...")
+        self.model = YOLO(model_path)
+        self.names = self.model.names
+        logger.info(f"Model loaded. Classes: {self.names}")
+
+    def predict_detections(self, image: Image.Image) -> list[dict]:
+        result = self.model.predict(
+            image, imgsz=self.img_size, conf=CONF_THRESHOLD, verbose=False
+        )[0]
+        detections = []
+        for b in result.boxes:
+            xyxy = [float(v) for v in b.xyxy[0].tolist()]
+            cx, cy = _center(xyxy)
+            detections.append(
+                {
+                    "cls": int(b.cls[0].item()),
+                    "conf": float(b.conf[0].item()),
+                    "xyxy": xyxy,
+                    "cx": cx,
+                    "cy": cy,
+                }
+            )
+        return detections
+
+
 app = FastAPI(title="Water Meter Vision Service", version="1.0.0")
 app.add_middleware(UploadLimitMiddleware)
 
 # โหลดโมเดลครั้งเดียวตอน start service (แพงที่สุด ทำครั้งเดียว)
-logger.info(f"Loading YOLO model from '{MODEL_PATH}' ...")
-model = YOLO(MODEL_PATH)
-logger.info(f"Model loaded. Classes: {model.names}")
+if MODEL_PATH.lower().endswith(".onnx"):
+    detector = OnnxDetector(MODEL_PATH, IMG_SIZE)
+    ENGINE_NAME = "onnxruntime"
+else:
+    detector = UltralyticsDetector(MODEL_PATH, IMG_SIZE)
+    ENGINE_NAME = "ultralytics"
 
 
 def _center(box):
@@ -323,28 +538,18 @@ def read_meter(image):
     จึงรายงานหลักที่อ่อนที่สุด ซึ่งจับตัวที่อ่านผิดได้ครบทั้ง 4/4 เคสในชุดทดสอบ
     (ทุกตัวได้ต่ำกว่า 0.85 ซึ่งเป็นเกณฑ์ที่หน้าเว็บใช้ขึ้นคำเตือน)
     """
-    result = model.predict(image, imgsz=IMG_SIZE, conf=CONF_THRESHOLD, verbose=False)[0]
-
-    detections = []
-    for b in result.boxes:
-        xyxy = [float(v) for v in b.xyxy[0].tolist()]
-        cx, cy = _center(xyxy)
-        detections.append(
-            {
-                "cls": int(b.cls[0].item()),
-                "conf": float(b.conf[0].item()),
-                "xyxy": xyxy,
-                "cx": cx,
-                "cy": cy,
-            }
-        )
-
+    detections = detector.predict_detections(image)
     return parse_reading(detections, image.size)
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model": MODEL_PATH, "classes": model.names}
+    return {
+        "status": "ok",
+        "engine": ENGINE_NAME,
+        "model": MODEL_PATH,
+        "classes": detector.names,
+    }
 
 
 def _decode_and_read(image_bytes: bytes):
