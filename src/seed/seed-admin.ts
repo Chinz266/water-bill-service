@@ -3,6 +3,7 @@ import { config as loadEnv } from 'dotenv';
 import { DataSource, QueryRunner } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import { AdminEntity } from '../entity/admin.entity';
+import { VillageEntity } from '../entity/village.entity';
 
 loadEnv();
 
@@ -16,6 +17,8 @@ const email = process.env.SEED_ADMIN_EMAIL ?? 'somying@example.com';
 const password = process.env.SEED_ADMIN_PASSWORD ?? 'password123';
 const fname = process.env.SEED_ADMIN_FNAME ?? 'สมหญิง';
 const lname = process.env.SEED_ADMIN_LNAME ?? 'ใจดี';
+const villageName = process.env.SEED_VILLAGE_NAME ?? 'หมู่บ้านเริ่มต้น';
+const villageNo = process.env.SEED_VILLAGE_NO ?? '1';
 
 const useSsl = process.env.DB_SSL === 'true';
 
@@ -36,7 +39,7 @@ const dataSource = new DataSource({
         },
       }
     : {}),
-  entities: [AdminEntity],
+  entities: [AdminEntity, VillageEntity],
   synchronize: false,
 });
 
@@ -131,6 +134,68 @@ async function ensureAdminSchema(runner: QueryRunner): Promise<void> {
   }
 }
 
+async function ensureAdminVillage(admin: AdminEntity): Promise<void> {
+  if (
+    Number.isInteger(admin.villages_id) &&
+    admin.villages_id !== null &&
+    admin.villages_id >= 1
+  ) {
+    return;
+  }
+
+  const villageRepository = dataSource.getRepository(VillageEntity);
+  let village = await villageRepository.findOne({
+    where: { create_by: admin.id },
+    order: { id: 'ASC' },
+  });
+
+  if (!village) {
+    const locations = (await dataSource.query(
+      'SELECT p.id AS provinces_id, d.id AS districts_id, s.id AS subdistricts_id, s.zip_code ' +
+        'FROM provinces p ' +
+        'JOIN districts d ON d.province_id = p.id ' +
+        'JOIN subdistricts s ON s.district_id = d.id ' +
+        'ORDER BY p.id ASC, d.id ASC, s.id ASC LIMIT 1',
+    )) as Array<{
+      provinces_id: number;
+      districts_id: number;
+      subdistricts_id: number;
+      zip_code: number | null;
+    }>;
+
+    if (!locations[0]) {
+      console.log(
+        '⚠️  ไม่พบข้อมูลจังหวัด/อำเภอ/ตำบล ข้ามการสร้างหมู่บ้านเริ่มต้นให้แอดมิน',
+      );
+      return;
+    }
+
+    const loc = locations[0];
+    village = await villageRepository.save(
+      villageRepository.create({
+        village_name: villageName,
+        village_no: villageNo,
+        provinces_id: loc.provinces_id,
+        districts_id: loc.districts_id,
+        subdistricts_id: loc.subdistricts_id,
+        zip_code: loc.zip_code ? String(loc.zip_code) : undefined,
+        billing_month: 'EVERY_MONTH',
+        create_by: admin.id,
+        create_date: new Date(),
+      }),
+    );
+    console.log(
+      `🏘️  สร้างหมู่บ้านเริ่มต้น "${village.village_name}" (id: ${village.id})`,
+    );
+  }
+
+  admin.villages_id = village.id;
+  await dataSource.getRepository(AdminEntity).save(admin);
+  console.log(
+    `🔗 ผูกบัญชี ${admin.email} กับหมู่บ้าน id: ${village.id} เรียบร้อยแล้ว`,
+  );
+}
+
 async function main(): Promise<void> {
   await dataSource.initialize();
 
@@ -164,6 +229,7 @@ async function main(): Promise<void> {
         `⚠️  หน้าบ้านยัง hardcode create_by = 1 อยู่ แต่แอดมินตัวนี้ id = ${existing.id}`,
       );
     }
+    await ensureAdminVillage(existing);
     return;
   }
 
@@ -192,6 +258,7 @@ async function main(): Promise<void> {
   }
 
   const saved = await repository.save(admin);
+  await ensureAdminVillage(saved);
 
   console.log(`✅ สร้างแอดมินเริ่มต้นสำเร็จ (id: ${saved.id})`);
   console.log(`   อีเมล: ${email}`);

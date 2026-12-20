@@ -2546,6 +2546,7 @@ export class BillsService {
           total_amount,
           grand_total,
           modify_by: actor.id ?? undefined,
+          modify_date: now,
         });
 
         // ธงของการแก้ผูกกับการจดครั้งเดิม — หน้าสอบทานจะได้เห็นทั้งตอนออกบิล
@@ -3165,7 +3166,10 @@ export class BillsService {
       throw new NotFoundException(`ไม่พบบิลหมายเลข ${id}`);
     }
 
-    await this.billRepository.update(id, { payment_status: status });
+    await this.billRepository.update(id, {
+      payment_status: status,
+      modify_date: new Date(),
+    });
 
     return await this.billRepository.findOne({ where: { id } });
   }

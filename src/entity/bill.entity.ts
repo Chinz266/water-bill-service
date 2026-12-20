@@ -1,10 +1,4 @@
-import {
-  Entity,
-  Column,
-  PrimaryGeneratedColumn,
-  CreateDateColumn,
-  UpdateDateColumn,
-} from 'typeorm';
+import { Entity, Column, PrimaryGeneratedColumn } from 'typeorm';
 
 /**
  * สถานะการชำระเงิน — ตัวพิมพ์ต้องตรงกับ enum ใน Database ('Pending','Paid','Overdue')
@@ -113,12 +107,14 @@ export class BillEntity {
   @Column({ nullable: true })
   create_by?: number;
 
-  @CreateDateColumn()
+  // ⚠️ ห้ามใช้ @CreateDateColumn / @UpdateDateColumn — schema จริงเป็น `date NOT NULL`
+  // ที่ไม่มี DEFAULT ใน TiDB/MySQL strict mode จะพังด้วย ER_NO_DEFAULT_FOR_FIELD
+  @Column({ name: 'create_date', type: 'date' })
   create_date!: Date;
 
   @Column({ nullable: true })
   modify_by!: number;
 
-  @UpdateDateColumn()
-  modify_date!: Date;
+  @Column({ name: 'modify_date', type: 'date', nullable: true })
+  modify_date!: Date | null;
 }

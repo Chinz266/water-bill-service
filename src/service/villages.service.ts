@@ -18,7 +18,10 @@ export class VillagesService {
 
   // 1. เพิ่มข้อมูลหมู่บ้านใหม่
   async create(createVillageDto: CreateVillageDto) {
-    const newVillage = this.villageRepository.create(createVillageDto);
+    const newVillage = this.villageRepository.create({
+      ...createVillageDto,
+      create_date: new Date(),
+    });
     return await this.villageRepository.save(newVillage);
   }
 
@@ -115,6 +118,7 @@ export class VillagesService {
     }
 
     patch.modify_by = modifiedBy;
+    patch.modify_date = new Date();
 
     const merged = this.villageRepository.merge(village, patch);
     return await this.villageRepository.save(merged);

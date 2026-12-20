@@ -180,6 +180,7 @@ export class AuthService {
               ? String(subdistrict.zip_code)
               : undefined,
             create_by: saved.id,
+            create_date: new Date(),
             billing_month: 'EVERY_MONTH',
           }),
         );
