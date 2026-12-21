@@ -197,11 +197,12 @@ export class AuthService {
 
   // เข้าสู่ระบบ — คืน token ให้หน้าบ้านเก็บไว้แนบกับ request ถัดไป
   async login(data: AuthLoginDto): Promise<AuthResult> {
-    if (!data.email || !data.password) {
+    const email = data.email?.trim();
+    if (!email || !data.password) {
       throw new UnauthorizedException('อีเมลหรือรหัสผ่านไม่ถูกต้อง');
     }
 
-    const admin = await this.adminRepository.findOneBy({ email: data.email });
+    const admin = await this.adminRepository.findOneBy({ email });
 
     // 🌟 ตอบข้อความเดียวกันทั้งกรณี "ไม่มีอีเมลนี้" และ "รหัสผ่านผิด"
     //    ถ้าแยกข้อความ คนร้ายจะไล่เดาได้ว่าอีเมลไหนมีอยู่จริงในระบบ
@@ -225,9 +226,16 @@ export class AuthService {
    * สิทธิ์ยังถูกคุมที่ account_members เสมอ — เห็นได้เฉพาะบ้านที่แอดมินลงทะเบียนเบอร์นี้ไว้
    */
   async loginMember(data: MemberAuthDto): Promise<AuthResult> {
-    const phone = data.phone?.trim();
-    if (!phone) {
-      throw new UnauthorizedException('กรุณากรอกเบอร์โทรศัพท์');
+    const raw = data.phone?.replace(/[\s\-().]/g, '') ?? '';
+    const phone = /^\+66\d{8,9}$/.test(raw)
+      ? `0${raw.slice(3)}`
+      : /^66\d{8,9}$/.test(raw)
+        ? `0${raw.slice(2)}`
+        : raw;
+    if (!/^0\d{8,9}$/.test(phone)) {
+      throw new UnauthorizedException(
+        'กรุณากรอกเบอร์โทร 9–10 หลักที่ขึ้นต้นด้วย 0',
+      );
     }
 
     // เบอร์ต้องถูกลงทะเบียนไว้กับบ้านอย่างน้อย 1 หลังโดยแอดมิน ถึงจะเข้าได้
